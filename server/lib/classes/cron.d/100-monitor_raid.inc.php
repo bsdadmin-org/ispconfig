@@ -123,6 +123,33 @@ class cronjob_monitor_raid extends cronjob {
 			}
 		}
 		/*
+		 * Check the ZFS pools (FreeBSD)
+		 */
+		if ($app->system->is_freebsd() && $app->system->is_installed('zpool')) {
+			$app->system->exec_safe('zpool list -H -o name,health 2>/dev/null');
+			$pools = (array)$app->system->last_exec_out();
+			if (!empty($pools)) {
+				$state = 'ok';
+				foreach ($pools as $line) {
+					$parts = preg_split('/\s+/', trim($line));
+					$health = isset($parts[1]) ? $parts[1] : '';
+					if ($health == 'DEGRADED') {
+						$state = $this->_tools->_setState($state, 'critical');
+					} elseif ($health != 'ONLINE') {
+						/* FAULTED, OFFLINE, UNAVAIL, REMOVED, SUSPENDED */
+						$state = $this->_tools->_setState($state, 'error');
+					}
+				}
+				$app->system->exec_safe('zpool status 2>&1');
+				$data['output'] = implode("\n", (array)$app->system->last_exec_out());
+				/* a resilver of a healthy pool is information only */
+				if ($state == 'ok' && strpos($data['output'], 'resilver in progress') !== false) {
+					$state = $this->_tools->_setState($state, 'info');
+				}
+			}
+		}
+
+		/*
 		 * Check, if we have mpt-status installed (LSIsoftware-raid)
 		 */
 		if (file_exists('/proc/mpt/summary')) {
