@@ -776,7 +776,7 @@ class backup
                                 //* test the whole archive first, a damaged archive restores nothing
                                 $app->system->exec_safe($user_prefix_cmd . ' tar tf ? > /dev/null 2>&1', $archive_file);
                                 if ($app->system->last_exec_retcode() == 0) {
-                                    $command = $user_prefix_cmd . ' tar xf ? --directory ?';
+                                    $command = $user_prefix_cmd . ' tar xf ?' . $app->system->tar_no_flags_option() . ' --directory ?';
                                     $app->system->exec_safe($command, $archive_file, $tmp_restore_dir);
                                     $retval = $app->system->last_exec_retcode();
                                     $success = ($retval == 0);
@@ -813,7 +813,7 @@ class backup
                             $command = $user_prefix_cmd . " 7z t " . $options . " ?";
                             $app->system->exec_safe($command, $archive_file);
                             if ($app->system->last_exec_retcode() == 0) {
-                                $command = $user_prefix_cmd . " 7z x " . $options . " -so ? | " . $user_prefix_cmd . " tar xf - --directory ?";
+                                $command = $user_prefix_cmd . " 7z x " . $options . " -so ? | " . $user_prefix_cmd . " tar xf -" . $app->system->tar_no_flags_option() . " --directory ?";
                                 $app->system->exec_safe_pipefail($command, $archive_file, $tmp_restore_dir);
                                 $retval = $app->system->last_exec_retcode();
                                 $success = ($retval == 0);
@@ -853,7 +853,7 @@ class backup
                             $app->log('Failed to extract web backup ' . $full_filename . ', exit code ' . $retval, LOGLEVEL_ERROR);
                         }
                         //* Cleanup temporary directory
-                        $app->system->exec_safe('rm -rf --one-file-system ?', $tmp_restore_dir);
+                        $app->system->remove_tree_one_fs($tmp_restore_dir);
                     } else {
                         $app->log('Failed to create temporary restore directory ' . $tmp_restore_dir, LOGLEVEL_ERROR);
                     }
@@ -889,7 +889,7 @@ class backup
                                 //* test the whole archive first, a damaged archive restores nothing
                                 $app->system->exec_safe('tar tf ? > /dev/null 2>&1', $full_filename);
                                 if ($app->system->last_exec_retcode() == 0) {
-                                    $command = 'tar xf ? --directory ?';
+                                    $command = 'tar xf ?' . $app->system->tar_no_flags_option() . ' --directory ?';
                                     $app->system->exec_safe($command, $full_filename, $tmp_files_dir);
                                     $retval = $app->system->last_exec_retcode();
                                     $success = ($retval == 0);
@@ -904,7 +904,7 @@ class backup
                             $app->system->exec_safe($command, $full_filename);
                             if ($app->system->last_exec_retcode() == 0) {
                                 $app->log('Archive test passed for ' . $full_filename, LOGLEVEL_DEBUG);
-                                $command = "7z x " . $options . " -so ? | tar xf - --directory ?";
+                                $command = "7z x " . $options . " -so ? | tar xf -" . $app->system->tar_no_flags_option() . " --directory ?";
                                 $app->system->exec_safe_pipefail($command, $full_filename, $tmp_files_dir);
                                 $retval = $app->system->last_exec_retcode();
                                 $success = ($retval == 0);
@@ -943,7 +943,7 @@ class backup
                             $app->log('Failed to extract web backup ' . $full_filename . ', exit code ' . $retval, LOGLEVEL_ERROR);
                         }
                         //* Cleanup temporary directory (--one-file-system prevents crossing filesystem boundaries)
-                        $app->system->exec_safe('rm -rf --one-file-system ?', $tmp_restore_dir);
+                        $app->system->remove_tree_one_fs($tmp_restore_dir);
 
                         //* Restore original quota after cleanup
                         self::restoreUserQuota($web_user, $original_quota);
@@ -2062,7 +2062,7 @@ class backup
         global $app;
 
         $excludes = self::generateExcludeList($backup_excludes, '--exclude=');
-        $tar_dir = 'tar pcf - ' . $excludes . ' --directory ? .';
+        $tar_dir = 'tar pcf -' . $app->system->tar_no_flags_option() . ' ' . $excludes . ' --directory ? .';
 
         $app->log('Performing web files backup of ' . $web_path . ' in format ' . $format . ', mode ' . $backup_mode, LOGLEVEL_DEBUG);
         switch ($format) {
@@ -2075,7 +2075,7 @@ class backup
                     return ($exit_code == 0 || $exit_code == 1);
                 } else {
                     //use gzip
-                    $app->system->exec_safe('tar pczf ? ' . $excludes . ' --directory ? .', $web_backup_dir . '/' . $web_backup_file, $web_path);
+                    $app->system->exec_safe('tar pczf ?' . $app->system->tar_no_flags_option() . ' ' . $excludes . ' --directory ? .', $web_backup_dir . '/' . $web_backup_file, $web_path);
                     $exit_code = $app->system->last_exec_retcode();
                     // tar can return 1 and still create valid backups
                     return ($exit_code == 0 || $exit_code == 1);
@@ -2094,12 +2094,12 @@ class backup
                 // zip can return 12(due to harmless warnings) and still create valid backups
                 return ($exit_code == 0 || $exit_code == 12);
             case 'tar_bzip2':
-                $app->system->exec_safe('tar pcjf ? ' . $excludes . ' --directory ? .', $web_backup_dir . '/' . $web_backup_file, $web_path);
+                $app->system->exec_safe('tar pcjf ?' . $app->system->tar_no_flags_option() . ' ' . $excludes . ' --directory ? .', $web_backup_dir . '/' . $web_backup_file, $web_path);
                 $exit_code = $app->system->last_exec_retcode();
                 // tar can return 1 and still create valid backups
                 return ($exit_code == 0 || $exit_code == 1);
             case 'tar_xz':
-                $app->system->exec_safe('tar pcJf ? ' . $excludes . ' --directory ? .', $web_backup_dir . '/' . $web_backup_file, $web_path);
+                $app->system->exec_safe('tar pcJf ?' . $app->system->tar_no_flags_option() . ' ' . $excludes . ' --directory ? .', $web_backup_dir . '/' . $web_backup_file, $web_path);
                 $exit_code = $app->system->last_exec_retcode();
                 // tar can return 1 and still create valid backups
                 return ($exit_code == 0 || $exit_code == 1);
