@@ -82,6 +82,118 @@ class installer extends installer_base
 		}
 	}
 
+	/*
+	 * The FreeBSD pure-ftpd port reads one file, /usr/local/etc/pure-ftpd.conf,
+	 * instead of Debian's conf/ directory with one file per option.
+	 */
+	public function configure_pureftpd() {
+		global $conf;
+
+		$config_dir = $conf['pureftpd']['config_dir'];
+		$main_conf = $config_dir.'/pure-ftpd.conf';
+		$mysql_conf = $config_dir.'/pureftpd-mysql.conf';
+
+		//* MySQL authentication against the ispconfig database
+		if(is_file($mysql_conf)) {
+			copy($mysql_conf, $mysql_conf.'~');
+			chmod($mysql_conf.'~', 0400);
+		}
+		$content = rfsel($conf['ispconfig_install_dir'].'/server/conf-custom/install/pureftpd_mysql.conf.master', 'tpl/pureftpd_mysql.conf.master');
+		$content = str_replace('{mysql_server_ispconfig_user}', $conf['mysql']['ispconfig_user'], $content);
+		$content = str_replace('{mysql_server_ispconfig_password}', $conf['mysql']['ispconfig_password'], $content);
+		$content = str_replace('{mysql_server_database}', $conf['mysql']['database'], $content);
+		$content = str_replace('{mysql_server_ip}', $conf['mysql']['ip'], $content);
+		$content = str_replace('{server_id}', $conf['server_id'], $content);
+		wf($mysql_conf, $content);
+		chmod($mysql_conf, 0600);
+		chown($mysql_conf, 'root');
+		chgrp($mysql_conf, 0);
+
+		if(!is_file($main_conf) && is_file($main_conf.'.sample')) copy($main_conf.'.sample', $main_conf);
+		if(!is_file($main_conf)) {
+			swriteln('Warning: '.$main_conf.' not found, pure-ftpd is not configured.');
+			return;
+		}
+		if(!is_file($main_conf.'~')) copy($main_conf, $main_conf.'~');
+
+		//* the options the Debian setup gets from /etc/pure-ftpd/conf, plus no anonymous logins
+		$options = array(
+			'ChrootEveryone' => 'yes',
+			'BrokenClientsCompatibility' => 'yes',
+			'DisplayDotFiles' => 'yes',
+			'DontResolve' => 'yes',
+			'NoAnonymous' => 'yes',
+			'MySQLConfigFile' => $mysql_conf
+		);
+		$lines = explode("\n", file_get_contents($main_conf));
+		foreach($options as $name => $value) {
+			$new_line = str_pad($name, 29).$value;
+			$done = false;
+			//* replace the active line, or else the first commented-out one
+			foreach(array('/^\s*'.$name.'\s/', '/^\s*#\s*'.$name.'\s/') as $pattern) {
+				foreach($lines as $i => $line) {
+					if(preg_match($pattern, $line)) {
+						$lines[$i] = $new_line;
+						$done = true;
+						break 2;
+					}
+				}
+			}
+			if(!$done) $lines[] = $new_line;
+		}
+		wf($main_conf, implode("\n", $lines));
+		ilog('Configured '.$main_conf);
+
+		//* the passive ports of the ISPConfig firewall default (System > Firewall)
+		$this->pureftpd_default($main_conf, 'PassivePortRange', '40110 40210');
+		$this->configure_pureftpd_tls();
+	}
+
+	//* Sets an option of pure-ftpd.conf unless the admin has an active line for it
+	private function pureftpd_default($main_conf, $name, $value) {
+		$content = file_get_contents($main_conf);
+		if(preg_match('/^[ \t]*'.$name.'[ \t]+\S/m', $content)) return;
+		$line = str_pad($name, 29).$value;
+		$count = 0;
+		$new = preg_replace('/^[ \t]*#[ \t]*'.$name.'[ \t].*$/m', $line, $content, 1, $count);
+		if($count == 0) $new = rtrim($content)."\n".$line."\n";
+		wf($main_conf, $new);
+		ilog('Set '.$name.' '.$value.' in '.$main_conf);
+	}
+
+	/*
+	 * TLS for pure-ftpd (TLS 1: FTP and FTPS, the client chooses) with the
+	 * server certificate. The installer links it as /etc/ssl/private/pure-ftpd.pem
+	 * in make_ispconfig_ssl_cert(), which runs after configure_pureftpd(); when
+	 * pure-ftpd is set up later (update.php), the link is made here. Without a
+	 * certificate TLS stays off: pure-ftpd doesn't start with TLS and no certificate.
+	 */
+	private function configure_pureftpd_tls() {
+		global $conf;
+
+		if(empty($conf['pureftpd']['installed'])) return;
+		$main_conf = $conf['pureftpd']['config_dir'].'/pure-ftpd.conf';
+		if(!is_file($main_conf)) return;
+
+		$pem = '/etc/ssl/private/pure-ftpd.pem';
+		$server_pem = $conf['ispconfig_install_dir'].'/interface/ssl/ispserver.pem';
+		if(!file_exists($pem) && !is_link($pem) && is_file($server_pem)) {
+			if(!is_dir(dirname($pem))) mkdir(dirname($pem), 0755, true);
+			symlink($server_pem, $pem);
+			ilog('Linked '.$pem.' to '.$server_pem);
+		}
+		if(!is_file($pem)) return;
+
+		$this->pureftpd_default($main_conf, 'TLS', '1');
+		$this->pureftpd_default($main_conf, 'CertFile', $pem);
+	}
+
+	//* the server certificate is created here, after configure_pureftpd(): enable TLS for pure-ftpd now
+	public function make_ispconfig_ssl_cert() {
+		parent::make_ispconfig_ssl_cert();
+		$this->configure_pureftpd_tls();
+	}
+
 	public function configure_nginx() {
 		global $conf;
 
