@@ -119,6 +119,8 @@ class shelluser_base_plugin {
 		}
 
 		if($data['new']['active'] != 'y' || $data['new']['chroot'] == "jailkit") $data['new']['shell'] = '/bin/false';
+		//* FreeBSD: no shell on the host, a user that is not jailed gets SFTP only
+		if($app->system->is_freebsd()) $data['new']['shell'] = $app->system->nologin_shell();
 
 		if($app->system->is_user($data['new']['puser'])) {
 
@@ -147,20 +149,12 @@ class shelluser_base_plugin {
 					$app->system->chgrp($homedir,$data['new']['pgroup'],false);
 				}
 
-				$command = 'useradd -M -d ? -g ? -o'; // non unique
-				$command .= ' -s ? -u ? ?';
-				$app->system->exec_safe($command, $homedir, $data['new']['pgroup'], $data['new']['shell'], $uid, $data['new']['username']);
-
-				$app->log("Executed command: ".$command, LOGLEVEL_DEBUG);
+				//* non unique uid: the shell user shares the uid of the website user
+				$app->system->user_add($data['new']['username'], $data['new']['pgroup'], $this->_passwd_home($data['new'], $homedir), $uid, $data['new']['shell'], $this->_sftp_groups($data['new']), true);
 				$app->log("Added shelluser: ".$data['new']['username'], LOGLEVEL_DEBUG);
 
 				if($data['new']['password'] != '') {
-					$retval = null;
-					$stderr = '';
-					$app->system->pipe_exec('chpasswd -e ' . escapeshellarg($data['new']['username']), $data['new']['username'] . ':' . $data['new']['password'], $retval, $stderr);
-					if($retval != 0) {
-						$app->log("Command chpasswd failed for user ".$data['new']['username'] . ' with code ' . $retval . ': ' . $stderr, LOGLEVEL_WARN);
-					}
+					$app->system->set_password_hash($data['new']['username'], $data['new']['password']);
 				}
 
 				$this->_set_account_expiry($data['new']);
@@ -217,9 +211,8 @@ fi
 
 				//* Disable shell user temporarily if we use jailkit
 				if($data['new']['chroot'] == 'jailkit') {
-					$command = 'usermod -s /bin/false -L ? 2>/dev/null';
-					$app->system->exec_safe($command, $data['new']['username']);
-					$app->log("Disabling shelluser temporarily: ".$command, LOGLEVEL_DEBUG);
+					$app->system->user_disable_login($data['new']['username']);
+					$app->log("Disabling shelluser temporarily: ".$data['new']['username'], LOGLEVEL_DEBUG);
 				}
 
 				//* Add webfolder protection again
@@ -283,6 +276,8 @@ fi
 
 		//* a jailkit user gets its shell and home in the jail from the jailkit plugin
 		if($data['new']['active'] != 'y' || $data['new']['chroot'] == "jailkit") $data['new']['shell'] = '/bin/false';
+		//* FreeBSD: no shell on the host, a user that is not jailed gets SFTP only
+		if($app->system->is_freebsd()) $data['new']['shell'] = $app->system->nologin_shell();
 
 		if($app->system->is_user($data['new']['puser'])) {
 			// Get the UID of the parent user
@@ -332,7 +327,8 @@ fi
 						}
 					}
 
-					$app->system->usermod($data['old']['username'], 0, $app->system->getgid($data['new']['pgroup']), ($data['new']['chroot'] == 'jailkit' ? '' : $homedir), $data['new']['shell'], $data['new']['password'], $data['new']['username']);
+					$app->system->usermod($data['old']['username'], 0, $app->system->getgid($data['new']['pgroup']), ($data['new']['chroot'] == 'jailkit' ? '' : $this->_passwd_home($data['new'], $homedir)), $data['new']['shell'], $data['new']['password'], $data['new']['username']);
+					foreach($this->_sftp_groups($data['new']) as $sftp_group) $app->system->add_user_to_group($sftp_group, $data['new']['username']);
 					$app->log("Updated shelluser: ".$data['old']['username'], LOGLEVEL_DEBUG);
 					$this->_set_account_expiry($data['new']);
 
@@ -465,8 +461,7 @@ fi
 
 				// We delete only non jailkit users, jailkit users will be deleted by the jailkit plugin.
 				if ($data['old']['chroot'] != "jailkit") {
-					$command = 'killall -u ? ; userdel -f ? > /dev/null 2>&1';
-					$app->system->exec_safe($command, $data['old']['username'], $data['old']['username']);
+					$app->system->user_del($data['old']['username'], true);
 					$app->log("Deleted shelluser: ".$data['old']['username'], LOGLEVEL_DEBUG);
 				}
 
@@ -482,7 +477,23 @@ fi
 	//* An inactive user gets an expired account, so no login works (also not with a key); an active one has no expiry date
 	private function _set_account_expiry($user) {
 		global $app;
-		$app->system->exec_safe('usermod -e ? -- ? 2>/dev/null', $user['active'] == 'y' ? '' : '1', $user['username']);
+		$app->system->set_account_expiry($user['username'], $user['active'] != 'y');
+	}
+
+	/*
+	 * Home directory in the user database. FreeBSD: a user that is not jailed is
+	 * chrooted by sshd to its directory (ChrootDirectory %h) and starts in
+	 * home/<user>, so the user database has the directory itself.
+	 */
+	private function _passwd_home($user, $homedir) {
+		global $app;
+		return ($app->system->is_freebsd() && $user['chroot'] != 'jailkit') ? $user['dir'] : $homedir;
+	}
+
+	//* FreeBSD: the group that sshd restricts to chrooted SFTP (see the FreeBSD installer)
+	private function _sftp_groups($user) {
+		global $app;
+		return ($app->system->is_freebsd() && $user['chroot'] != 'jailkit') ? array('ispcsftp') : array();
 	}
 
 	private function _setup_ssh_rsa() {
@@ -642,7 +653,7 @@ fi
 		$tpl->setVar('jailkit_chroot', 'n');
 		$tpl->setVar('domain', $this->web['domain']);
 
-		$php_binary_path = $this->web['php_cli_binary'] ? $this->web['php_cli_binary'] : '/usr/bin/php';
+		$php_binary_path = $this->web['php_cli_binary'] ? $this->web['php_cli_binary'] : ($app->system->is_freebsd() ? '/usr/local/bin/php' : '/usr/bin/php');
 		$php_bin_dir = dirname($php_binary_path);
 
 
