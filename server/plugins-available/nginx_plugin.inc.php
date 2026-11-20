@@ -2439,6 +2439,9 @@ class nginx_plugin {
 			$app->log('Removing website logfile directory: '.$vhost_logfile_dir, LOGLEVEL_DEBUG);
 
 			if($data['old']['type'] == 'vhost') {
+				//* ZFS keeps a user quota by uid after the user is gone, the next user with the uid would get it
+				if($app->system->is_freebsd()) $app->system->set_zfs_user_quota($data['old']['system_user'], 0, 0);
+
 				//delete the web user
 				$app->system->user_del($data['old']['system_user']);
 				if($nginx_chrooted) $app->system->exec_safe('chroot ? /bin/sh -c ?', $web_config['website_basedir'], 'killall -u '.escapeshellarg($data['old']['system_user']).' ; userdel '.escapeshellarg($data['old']['system_user']));
