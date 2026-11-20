@@ -697,6 +697,9 @@ if($conf['services']['db']) {
 // Cleanup
 $inst->cleanup_ispconfig();
 
+//* System setup of the distribution (nothing unless the dist installer adds it)
+$inst->configure_dist();
+
 //** Configure Crontab
 $update_crontab_answer = $inst->simple_query('Reconfigure Crontab?', array('yes', 'no'), 'yes','reconfigure_crontab');
 if($update_crontab_answer == 'yes') {

@@ -671,6 +671,9 @@ $inst->configure_dbserver();
 swriteln('Installing ISPConfig crontab');
 $inst->install_crontab();
 
+//* System setup of the distribution (nothing unless the dist installer adds it)
+$inst->configure_dist();
+
 swriteln('Detect IP addresses');
 $inst->detect_ips();
 
