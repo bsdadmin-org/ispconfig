@@ -170,15 +170,23 @@ class cronjob {
 	/* this function checks if the given process id still belongs to a running cron script.
 	   It returns null if that could not be determined. */
 	private function _isCronProcessAlive($pid) {
+		global $app;
+
 		if($pid < 1) return false;
 
-		// without proc filesystem we cannot check the process
-		if(!is_dir('/proc')) return null;
-		if(!is_dir('/proc/' . $pid)) return false;
+		// signal 0 only checks that the process exists, it works without /proc (FreeBSD)
+		if(!posix_kill($pid, 0)) return false;
 
 		// without the command line we cannot tell if the process id has been reused by another process
-		if(!is_file('/proc/' . $pid . '/cmdline')) return null;
-		$cmdline = @file_get_contents('/proc/' . $pid . '/cmdline');
+		if(is_file('/proc/' . $pid . '/cmdline')) {
+			$cmdline = @file_get_contents('/proc/' . $pid . '/cmdline');
+		} elseif(!is_dir('/proc/' . $pid)) {
+			// no proc filesystem (FreeBSD): ask ps
+			$app->system->exec_safe('ps -ww -o args= -p ? 2>/dev/null', $pid);
+			$cmdline = ($app->system->last_exec_retcode() == 0) ? implode("\n", (array)$app->system->last_exec_out()) : false;
+		} else {
+			return null;
+		}
 		if($cmdline === false) return null;
 
 		return (strpos($cmdline, 'cron.php') !== false || strpos($cmdline, 'cron_debug.php') !== false);
