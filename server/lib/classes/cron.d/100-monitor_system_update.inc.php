@@ -217,7 +217,29 @@ class cronjob_monitor_system_update extends cronjob {
 			 */
 
                         $data['output'] = $aptData;
-            
+
+		} elseif ($app->system->is_freebsd()) {
+			/*
+			 * pkg upgrade -n refreshes the repository catalogues and lists the
+			 * packages an upgrade would change, without changing anything.
+			 * It exits non-zero when packages would be changed, so the
+			 * output decides.
+			 */
+			$app->system->exec_safe('timeout 300 pkg upgrade -n 2>&1');
+			$pkgData = implode("\n", (array)$app->system->last_exec_out());
+			$pkg_ret = $app->system->last_exec_retcode();
+			if (preg_match('/to be (UPGRADED|INSTALLED|REINSTALLED|DOWNGRADED)/', $pkgData)) {
+				/* like apt: updates are information, not an alarm */
+				$state = 'info';
+			} elseif ($pkg_ret == 0) {
+				$state = 'ok';
+			} else {
+				//* keep the last stored data
+				$app->log('Package update check failed, pkg upgrade -n returned ' . $pkg_ret . '.', LOGLEVEL_WARN);
+				parent::onRunJob();
+				return;
+			}
+			$data['output'] = $pkgData;
 	        } else {
 			/*
 			 * It is not Debian/Ubuntu, so there is no data and no state

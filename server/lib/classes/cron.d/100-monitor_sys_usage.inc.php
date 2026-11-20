@@ -112,9 +112,9 @@ class cronjob_monitor_sys_usage extends cronjob {
         // Monitor memory usage in percent
         $meminfo = $this->get_memory_info();
 
-        // Extract total and available memory
-        $total_mem = (int) filter_var($meminfo['MemTotal'], FILTER_SANITIZE_NUMBER_INT);
-        $available_mem = (int) filter_var($meminfo['MemAvailable'], FILTER_SANITIZE_NUMBER_INT);
+        // Extract total and available memory (bytes)
+        $total_mem = isset($meminfo['MemTotal']) ? $meminfo['MemTotal'] : 0;
+        $available_mem = isset($meminfo['MemAvailable']) ? $meminfo['MemAvailable'] : 0;
 
         // Calculate used memory and memory usage percentage
         $used_mem = $total_mem - $available_mem;
@@ -192,19 +192,9 @@ class cronjob_monitor_sys_usage extends cronjob {
 	}
 
     private function get_system_load() {
-        $handle = fopen("/proc/loadavg", "r");
-        if ($handle) {
-            $contents = fread($handle, 100);
-            fclose($handle);
-            if(!empty($contents)) {
-                $load = explode(' ', $contents)[0];
-            } else {
-                $load = 0;
-            }
-        } else {
-            $load = 0;
-        }
-        return $load;
+        global $app;
+        $load = $app->system->get_load_average();
+        return $load[0];
     }
 
     /**
@@ -220,21 +210,12 @@ class cronjob_monitor_sys_usage extends cronjob {
     /**
      * get_memory_info
      *
-     * @return array
+     * @return array memory in bytes, keyed like /proc/meminfo
      */
 
     private function get_memory_info() : array {
-        $data = file_get_contents("/proc/meminfo");
-        $meminfo = [];
-        if(!empty($data)) {
-            foreach (explode("\n", $data) as $line) {
-                if(!empty($line)) {
-                    list($key, $val) = explode(":", $line);
-                    $meminfo[$key] = trim($val);
-                }
-            }
-        }
-        return $meminfo;
+        global $app;
+        return $app->system->get_memory_info();
     }
 
     /**
@@ -245,40 +226,12 @@ class cronjob_monitor_sys_usage extends cronjob {
      */
 
     private function get_network_bytes($interface) : array {
-        $data = file('/proc/net/dev');
-        if(!empty($data)) {
-            foreach ($data as $line) {
-                // Lines are "<interface>: <rx bytes> ... <tx bytes> ..."
-                $parts = explode(':', $line, 2);
-                if (count($parts) == 2 && trim($parts[0]) === $interface) {
-                    $values = preg_split('/\s+/', trim($parts[1]));
-                    return [$values[0], $values[8]]; // RX bytes and TX bytes
-                }
-            }
-        }
-        return [0, 0];
+        global $app;
+        return $app->system->get_network_bytes($interface);
     }
 
     private function getFirstExternalInterface() {
-        // Run the command to get the default route.
-        // The output will be something like:
-        // default via 192.168.1.1 dev eth0 proto static metric 100
-        exec("ip route | grep '^default'", $output, $returnVar);
-
-        // Check if the command executed successfully and output is available
-        if ($returnVar !== 0 || empty($output)) {
-            return null;  // or handle error as needed
-        }
-
-        // Split the output into parts.
-        $parts = preg_split('/\s+/', $output[0]);
-
-        // Look for the "dev" keyword, which precedes the interface name.
-        $index = array_search("dev", $parts);
-        if ($index !== false && isset($parts[$index + 1])) {
-            return $parts[$index + 1];
-        }
-
-        return null;
+        global $app;
+        return $app->system->get_default_interface();
     }
 }

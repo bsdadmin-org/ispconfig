@@ -69,23 +69,20 @@ class cronjob_monitor_server extends cronjob {
 		/*
 			Fetch the data into a array
 		 */
-		$procUptime = shell_exec("cat /proc/uptime | cut -f1 -d' '");
+		$procUptime = floatval($app->system->get_uptime());
 		$data['up_days'] = floor($procUptime / 86400);
 		$data['up_hours'] = floor(($procUptime - $data['up_days'] * 86400) / 3600);
 		$data['up_minutes'] = floor(($procUptime - $data['up_days'] * 86400 - $data['up_hours'] * 3600) / 60);
 
 		$data['uptime'] = shell_exec('uptime');
 
-		$tmp = explode(',', $data['uptime'], 4);
-		$tmpUser = explode(' ', trim($tmp[2]));
-		$data['user_online'] = intval($tmpUser[0]);
+		//* "up 1:45, 2 users," or "up 3 days, 1:45, 2 users," (the field position depends on the uptime)
+		$data['user_online'] = preg_match('/(\d+)\s+users?\b/', (string)$data['uptime'], $matches) ? intval($matches[1]) : 0;
 
-		//* New Load Average code to fix "always zero" bug in non-english distros. NEEDS TESTING
-		$loadTmp = shell_exec("cat /proc/loadavg | cut -f1-3 -d' '");
-		$load = explode(' ', $loadTmp);
-		$data['load_1'] = floatval(str_replace(',', '.', $load[0]));
-		$data['load_5'] = floatval(str_replace(',', '.', $load[1]));
-		$data['load_15'] = floatval(str_replace(',', '.', $load[2]));
+		$load = $app->system->get_load_average();
+		$data['load_1'] = $load[0];
+		$data['load_5'] = $load[1];
+		$data['load_15'] = $load[2];
 
 		/** The state of the server-load. */
 		$state = 'ok';

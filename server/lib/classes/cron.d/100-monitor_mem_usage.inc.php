@@ -70,23 +70,8 @@ class cronjob_monitor_mem_usage extends cronjob {
 		/*
 			Fetch the data into a array
 		 */
-		$miData = shell_exec('cat /proc/meminfo');
-
-		$memInfo = explode("\n", $miData);
-
-		foreach ($memInfo as $line) {
-			if (!empty($line) && strlen($line) >= 1){
-				$part = preg_split('/:/', $line);
-                if(is_array($part) && isset($part[0]) && isset($part[1])) {
-				    $key = trim($part[0]);
-				    $tmp = explode(' ', trim($part[1]));
-				    $value = 0;
-				    if (isset($tmp[1]) && $tmp[1] == 'kB')
-					    $value = $tmp[0] * 1024;
-				    $data[$key] = $value;
-                }
-			}
-		}
+		//* memory and swap in bytes (/proc/meminfo on Linux, sysctl on FreeBSD)
+		$data = $app->system->get_memory_info();
 
 		/*
 		 * actually this info has no state.

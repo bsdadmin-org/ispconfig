@@ -74,7 +74,8 @@ class cronjob_monitor_disk_usage extends cronjob {
 		$app->uses('getconf');
 		$web_config = $app->getconf->get_server_config($conf['server_id'], 'web');
 		
-		$dfData = shell_exec('df -PhT -x simfs -x squashfs -x efivarfs | awk \'!x[$1]++\' 2>/dev/null');
+		$dfData = $app->system->get_disk_usage_output();
+		$data = array();
 		
 		// split into array
 		$df = explode("\n", $dfData);
