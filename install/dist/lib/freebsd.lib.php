@@ -83,6 +83,56 @@ class installer extends installer_base
 	}
 
 	/*
+	 * SFTP for the website shell users that are not jailed: on FreeBSD they
+	 * never get a shell on the host. They are members of the group ispcsftp,
+	 * their home in the user database is the shell user directory (owned by
+	 * root, as ChrootDirectory requires), and sshd chroots them there with
+	 * internal-sftp, starting in home/<user> like the Linux setup.
+	 */
+	public function configure_dist() {
+		$this->add_group('ispcsftp');
+		$this->configure_sshd_sftp();
+	}
+
+	private function configure_sshd_sftp() {
+		$sshd_config = '/etc/ssh/sshd_config';
+		if(!is_file($sshd_config)) return;
+
+		$begin = '# BEGIN ISPConfig: SFTP-only website users, chrooted to their directory';
+		$end = '# END ISPConfig';
+		$block = $begin."\n"
+			."Match Group ispcsftp\n"
+			."\tChrootDirectory %h\n"
+			."\tForceCommand internal-sftp -d /home/%u\n"
+			."\tAuthorizedKeysFile %h/home/%u/.ssh/authorized_keys\n"
+			."\tAllowTcpForwarding no\n"
+			."\tAllowAgentForwarding no\n"
+			."\tX11Forwarding no\n"
+			."\tPermitTunnel no\n"
+			."\tPermitTTY no\n"
+			.$end."\n";
+
+		$old = file_get_contents($sshd_config);
+		//* remove an earlier block, then append: a Match block has to be at the end of the file
+		$content = preg_replace('/\n?'.preg_quote($begin, '/').'.*?'.preg_quote($end, '/').'\n?/s', "\n", $old);
+		$content = rtrim($content, "\n")."\n\n".$block;
+		if($content == $old) return;
+
+		copy($sshd_config, $sshd_config.'~');
+		chmod($sshd_config.'~', 0600);
+		wf($sshd_config, $content);
+		$this->exec_safe('/usr/sbin/sshd -t 2>&1');
+		if($this->last_exec_retcode() != 0) {
+			copy($sshd_config.'~', $sshd_config);
+			ilog('sshd rejected the SFTP block, '.$sshd_config.' restored: '.implode(' ', (array)$this->last_exec_out()));
+			swriteln('Warning: could not add the SFTP settings to '.$sshd_config.', see the install log.');
+			return;
+		}
+		ilog('Added the SFTP settings to '.$sshd_config);
+		$this->exec_safe('service sshd status >/dev/null 2>&1 && service sshd reload 2>&1');
+	}
+
+	/*
 	 * The FreeBSD pure-ftpd port reads one file, /usr/local/etc/pure-ftpd.conf,
 	 * instead of Debian's conf/ directory with one file per option.
 	 */
