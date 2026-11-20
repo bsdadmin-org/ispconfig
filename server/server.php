@@ -35,7 +35,8 @@ if (is_file($conf['temppath'] . $conf['fs_div'] . '.ispconfig_lock')) {
 	clearstatcache();
 	$pid = trim(file_get_contents($conf['temppath'] . $conf['fs_div'] . '.ispconfig_lock'));
 	if(preg_match('/^[0-9]+$/', $pid)) {
-		if(file_exists('/proc/' . $pid)) {
+		//* signal 0 only checks that the process exists, it works without /proc (FreeBSD)
+		if(posix_kill((int)$pid, 0)) {
 			print @date('d.m.Y-H:i').' - WARNING - There is already an instance of server.php running with pid ' . $pid . '.' . "\n";
 			exit;
 		}

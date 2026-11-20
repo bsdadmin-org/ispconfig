@@ -39,7 +39,8 @@ if(is_file($lockFile)) {
 // Check if the process id we have in the lock file is still present
 	$pid = trim(file_get_contents($lockFile));
 	if(preg_match('/^[0-9]+$/', $pid)) {
-		if(is_dir('/proc/' . $pid)) {
+		//* signal 0 only checks that the process exists, it works without /proc (FreeBSD)
+		if(posix_kill((int)$pid, 0)) {
 			if(file_exists('/proc/' . $pid . '/cmdline')) {
 				if(strpos(file_get_contents('/proc/' . $pid . '/cmdline'), 'cron.php') !== false) {
 					if($conf['log_priority'] <= LOGLEVEL_WARN) print @date('d.m.Y-H:i').' - WARNING - There is already an instance of cron.php running with pid ' . $pid . '.' . "\n";
