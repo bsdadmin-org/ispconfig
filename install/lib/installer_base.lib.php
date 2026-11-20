@@ -244,10 +244,11 @@ class installer_base extends stdClass {
 
 	public function set_immutable($path, $enable = true) {
 		if($path != '' && $path != '/' && strlen($path) > 6 && strpos($path, '..') === false && (is_file($path) || is_dir($path))) {
-			if($enable) {
-				exec('chattr +i ' . escapeshellarg($path));
+			if(PHP_OS_FAMILY == 'BSD') {
+				//* FreeBSD: schg is the counterpart of the Linux immutable flag
+				$this->exec_safe('chflags ? ?', $enable ? 'schg' : 'noschg', $path);
 			} else {
-				exec('chattr -i ' . escapeshellarg($path));
+				exec('chattr ' . ($enable ? '+i' : '-i') . ' ' . escapeshellarg($path));
 			}
 		}
 	}
