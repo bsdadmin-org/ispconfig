@@ -1215,6 +1215,15 @@ class system{
 			$app->log('Invalid group or user name, not added to the group: '.$group.' / '.$user, LOGLEVEL_WARN);
 			return false;
 		}
+		if($this->is_freebsd()) {
+			//* pw locks and updates the group database itself
+			$this->exec_safe('pw groupmod ? -m ? 2>&1', $group, $user);
+			if($this->last_exec_retcode() != 0) {
+				$app->log('Adding user '.$user.' to group '.$group.' failed: '.implode(' ', (array)$this->last_exec_out()), LOGLEVEL_WARN);
+				return false;
+			}
+			return true;
+		}
 		$group_file = $app->file->rf($this->server_conf['group_datei']);
 		$group_file_lines = explode("\n", $group_file);
 		foreach($group_file_lines as $group_file_line){
@@ -1237,6 +1246,26 @@ class system{
 		if($this->server_conf['shadow_datei'] != '/etc/shadow'){
 			$app->log->caselog('pwd_mkdb '.$this->server_conf['shadow_datei'].' > /dev/null 2>&1', $this->FILE, __LINE__);
 		}
+	}
+
+	/*
+	 * Removes a user from the member list of a group (pw on FreeBSD, gpasswd on Linux).
+	 * Nothing to do when the group doesn't exist or the user isn't a member.
+	 */
+	public function remove_user_from_group($group, $user) {
+		global $app;
+		$gr = posix_getgrnam($group);
+		if($gr === false || !in_array($user, (array)$gr['members'], true)) return true;
+		if($this->is_freebsd()) {
+			$this->exec_safe('pw groupmod ? -d ? 2>&1', $group, $user);
+		} else {
+			$this->exec_safe('gpasswd -d ? ? 2>&1', $user, $group);
+		}
+		if($this->last_exec_retcode() != 0) {
+			$app->log('Removing user '.$user.' from group '.$group.' failed: '.implode(' ', (array)$this->last_exec_out()), LOGLEVEL_WARN);
+			return false;
+		}
+		return true;
 	}
 
 	/*
@@ -2059,6 +2088,8 @@ class system{
 
 		if($login == '') $login = $username;
 
+		if($this->is_freebsd()) return $this->usermod_pw($username, $uid, $gid, $home, $shell, $password, $login);
+
 		//* The backup copies (~ files) are created readable by root only, the existing files keep their mode
 		$old_umask = umask(0077);
 
@@ -2152,6 +2183,67 @@ class system{
 			unset($shadow_file_array);
 		}
 		umask($old_umask);
+	}
+
+	/*
+	 * usermod() for FreeBSD: the user database is /etc/master.passwd plus the
+	 * pwd.db files, which only pw(8) (or chpass/vipw) may change. pw also
+	 * renames the user in the member lists of the groups.
+	 */
+	private function usermod_pw($username, $uid, $gid, $home, $shell, $password, $login) {
+		global $app;
+
+		if(posix_getpwnam($username) === false) {
+			$app->log('usermod: user '.$username.' does not exist', LOGLEVEL_WARN);
+			return false;
+		}
+
+		$cmd = 'pw usermod ?';
+		$args = array($username);
+		if(trim($login) != '' && trim($login) != trim($username)) {
+			$cmd .= ' -l ?';
+			$args[] = trim($login);
+		}
+		if(!empty($uid)) {
+			$cmd .= ' -u ?';
+			$args[] = trim($uid);
+		}
+		if(!empty($gid)) {
+			$cmd .= ' -g ?';
+			$args[] = trim($gid);
+		}
+		if(trim($home) != '') {
+			$cmd .= ' -d ?';
+			$args[] = trim($home);
+		}
+		if(trim($shell) != '') {
+			$cmd .= ' -s ?';
+			$args[] = trim($shell);
+		}
+
+		$ok = true;
+		if(count($args) > 1) {
+			call_user_func_array(array($this, 'exec_safe'), array_merge(array($cmd.' 2>&1'), $args));
+			if($this->last_exec_retcode() != 0) {
+				$app->log('pw usermod '.$username.' failed: '.implode(' ', (array)$this->last_exec_out()), LOGLEVEL_WARN);
+				$ok = false;
+			}
+		}
+
+		if($ok && trim($password) != '') {
+			//* -H 0 reads the encrypted password from stdin, so it does not show up in the process list
+			$name = (trim($login) != '') ? trim($login) : $username;
+			$pw_cmd = $this->fill_placeholders(array('pw usermod ? -H 0', $name));
+			$retval = null;
+			$stderr = '';
+			if($pw_cmd !== false) $this->pipe_exec($pw_cmd, trim($password)."\n", $retval, $stderr);
+			if($pw_cmd === false || $retval !== 0) {
+				$app->log('Setting the password of user '.$name.' failed: '.trim((string)$stderr), LOGLEVEL_WARN);
+				$ok = false;
+			}
+		}
+
+		return $ok;
 	}
 
 	function intval($string, $force_numeric = false) {
