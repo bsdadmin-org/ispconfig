@@ -532,19 +532,20 @@ class nginx_plugin {
 
 			//* Check if a ispconfigend user and group exists and create them
 			if(!$app->system->is_group('ispconfigend')) {
-				$app->system->exec_safe('groupadd --gid ? ispconfigend', $connect_userid_to_webid_start + 10000);
+				$app->system->group_add('ispconfigend', $connect_userid_to_webid_start + 10000);
 			}
 			if(!$app->system->is_user('ispconfigend')) {
-				$app->system->exec_safe('useradd -M -g ispconfigend -d /usr/local/ispconfig --uid ? ispconfigend', $connect_userid_to_webid_start + 10000);
+				$app->system->user_add('ispconfigend', 'ispconfigend', '/usr/local/ispconfig', $connect_userid_to_webid_start + 10000, '');
 			}
 		} else {
+			$fixed_uid_gid = null;
 			$fixed_uid_param = '';
 			$fixed_gid_param = '';
 		}
 
 		$groupname = $data['new']['system_group'];
 		if($data['new']['system_group'] != '' && !$app->system->is_group($data['new']['system_group'])) {
-			$app->system->exec_safe('groupadd ' . $fixed_gid_param . ' ?', $groupname);
+			$app->system->group_add($groupname, $fixed_uid_gid);
 			if($nginx_chrooted) $app->system->exec_safe('chroot ? groupadd ?', $web_config['website_basedir'], $groupname);
 			$app->log('Adding the group: '.$groupname, LOGLEVEL_DEBUG);
 		}
@@ -552,10 +553,10 @@ class nginx_plugin {
 		$username = $data['new']['system_user'];
 		if($data['new']['system_user'] != '' && !$app->system->is_user($data['new']['system_user'])) {
 			if($web_config['add_web_users_to_sshusers_group'] == 'y') {
-				$app->system->exec_safe('useradd -M -d ? -g ? ' . $fixed_uid_param . ' -G sshusers ? -s /bin/false', $data['new']['document_root'], $groupname, $username);
+				$app->system->user_add($username, $groupname, $data['new']['document_root'], $fixed_uid_gid, null, array('sshusers'));
 				if($nginx_chrooted) $app->system->exec_safe('chroot ? useradd -M -d ? -g ? ' . $fixed_uid_param . ' -G sshusers ? -s /bin/false', $web_config['website_basedir'], $data['new']['document_root'], $groupname, $username);
 			} else {
-				$app->system->exec_safe('useradd -M -d ? -g ? ' . $fixed_uid_param . ' ? -s /bin/false', $data['new']['document_root'], $groupname, $username);
+				$app->system->user_add($username, $groupname, $data['new']['document_root'], $fixed_uid_gid);
 				if($nginx_chrooted) $app->system->exec_safe('chroot ? useradd -M -d ? -g ? ' . $fixed_uid_param . ' ? -s /bin/false', $web_config['website_basedir'], $data['new']['document_root'], $groupname, $username);
 			}
 			$app->log('Adding the user: '.$username, LOGLEVEL_DEBUG);
@@ -604,7 +605,7 @@ class nginx_plugin {
 				}
 
 				//* Unmount the old log directory bfore we move the log dir
-				$app->system->exec_safe('umount -l ?', $data['old']['document_root'].'/log');
+				$app->system->unmount($data['old']['document_root'].'/log');
 
 				//* Create new base directory, if it does not exist yet
 				if(!is_dir($new_dir)) $app->system->mkdirpath($new_dir);
@@ -615,18 +616,14 @@ class nginx_plugin {
 				$data['new']['php_open_basedir'] = str_replace($data['old']['document_root'], $data['new']['document_root'], $data['old']['php_open_basedir']);
 
 				//* Change the owner of the website files to the new website owner
-				$app->system->exec_safe('chown --recursive --from=?:? ?:? ?', $data['old']['system_user'], $data['old']['system_group'], $data['new']['system_user'], $data['new']['system_group'], $new_dir);
+				$app->system->chown_from($new_dir, $data['old']['system_user'], $data['old']['system_group'], $data['new']['system_user'], $data['new']['system_group']);
 
 				//* Change the home directory and group of the website user
-				$command = 'killall -u ? ; usermod';
-				$command .= ' --home ?';
-				$command .= ' --gid ?';
-				$command .= ' ? 2>/dev/null';
-				$app->system->exec_safe($command, $data['new']['system_user'], $data['new']['document_root'], $data['new']['system_group'], $data['new']['system_user']);
+				$app->system->user_move($data['new']['system_user'], $data['new']['document_root'], $data['new']['system_group']);
 				if($nginx_chrooted) $app->system->exec_safe('chroot ? /bin/sh -c ?', $web_config['website_basedir'], 'killall -u '.escapeshellarg($data['new']['system_user']).' ; usermod --home '.escapeshellarg($data['new']['document_root']).' --gid '.escapeshellarg($data['new']['system_group']).' '.escapeshellarg($data['new']['system_user']).' 2>/dev/null');
 			} elseif($data['new']['parent_domain_id'] != $data['old']['parent_domain_id']) {
 				//* Unmount the old log folder, the fstab line is replaced below
-				$app->system->exec_safe('umount -l ? 2>/dev/null', $data['old']['document_root'].'/'.$old_log_folder);
+				$app->system->unmount($data['old']['document_root'].'/'.$old_log_folder);
 				//* Move the folder of the subdomain or alias domain to the new website, unless the old website or another of its domains uses it too
 				$old_web_path = $data['old']['document_root'].'/'.$old_web_folder;
 				$new_web_path = $data['new']['document_root'].'/'.$web_folder;
@@ -651,23 +648,17 @@ class nginx_plugin {
 			}
 
 			//* Change the log mount
-			$fstab_line_old = '/var/log/ispconfig/httpd/'.$data['old']['domain'].' '.$data['old']['document_root'].'/'.$old_log_folder.'    none    bind';
+			$fstab_line_old = $app->system->bind_mount_fstab_prefix('/var/log/ispconfig/httpd/'.$data['old']['domain'], $data['old']['document_root'].'/'.$old_log_folder);
+			$fstab_line = $app->system->bind_mount_fstab_line('/var/log/ispconfig/httpd/'.$data['new']['domain'], $data['new']['document_root'].'/'.$log_folder, $web_config['network_filesystem'] == 'y');
+			$app->system->replaceLine('/etc/fstab', $fstab_line_old, $fstab_line, 0, 1);
 
-			if($web_config['network_filesystem'] == 'y') {
-				$fstab_line = '/var/log/ispconfig/httpd/'.$data['new']['domain'].' '.$data['new']['document_root'].'/'.$log_folder.'    none    bind,nofail,_netdev    0 0';
-				$app->system->replaceLine('/etc/fstab', $fstab_line_old, $fstab_line, 0, 1);
-			} else {
-				$fstab_line = '/var/log/ispconfig/httpd/'.$data['new']['domain'].' '.$data['new']['document_root'].'/'.$log_folder.'    none    bind,nofail    0 0';
-				$app->system->replaceLine('/etc/fstab', $fstab_line_old, $fstab_line, 0, 1);
-			}
-
-			$app->system->exec_safe('mountpoint -q ? || mount --bind ? ?', $data['new']['document_root'].'/'.$log_folder, '/var/log/ispconfig/httpd/'.$data['new']['domain'], $data['new']['document_root'].'/'.$log_folder);
+			$app->system->bind_mount('/var/log/ispconfig/httpd/'.$data['new']['domain'], $data['new']['document_root'].'/'.$log_folder);
 
 		} elseif($this->action == 'update' && $data['new']['type'] == 'vhost' && $data['new']['system_group'] != $data['old']['system_group']) {
 			//* Same document root with a new client: change the group of the website files and of the website user
 			$app->system->web_folder_protection($data['new']['document_root'], false);
-			$app->system->exec_safe('chown --recursive --from=:? :? ?', $data['old']['system_group'], $data['new']['system_group'], $data['new']['document_root']);
-			$app->system->exec_safe('usermod --gid ? ? 2>/dev/null', $data['new']['system_group'], $data['new']['system_user']);
+			$app->system->chown_from($data['new']['document_root'], '', $data['old']['system_group'], '', $data['new']['system_group']);
+			$app->system->user_set_group($data['new']['system_user'], $data['new']['system_group']);
 			if($nginx_chrooted) $app->system->exec_safe('chroot ? usermod --gid ? ? 2>/dev/null', $web_config['website_basedir'], $data['new']['system_group'], $data['new']['system_user']);
 		}
 
@@ -784,11 +775,11 @@ class nginx_plugin {
 			if(is_link($data['old']['document_root'].'/'.$old_log_folder)) $app->system->unlink($data['old']['document_root'].'/'.$old_log_folder);
 
 			//* remove old log mount
-			$fstab_line = '/var/log/ispconfig/httpd/'.$data['old']['domain'].' '.$data['old']['document_root'].'/'.$old_log_folder.'    none    bind';
+			$fstab_line = $app->system->bind_mount_fstab_prefix('/var/log/ispconfig/httpd/'.$data['old']['domain'], $data['old']['document_root'].'/'.$old_log_folder);
 			$app->system->removeLine('/etc/fstab', $fstab_line);
 
 			//* Unmount log directory
-			$app->system->exec_safe('umount -l ?', $data['old']['document_root'].'/'.$old_log_folder);
+			$app->system->unmount($data['old']['document_root'].'/'.$old_log_folder);
 		}
 
 		//* Create the log dir if nescessary and mount it
@@ -801,10 +792,9 @@ class nginx_plugin {
 			$app->system->chown($data['new']['document_root'].'/'.$log_folder, 'root');
 			$app->system->chgrp($data['new']['document_root'].'/'.$log_folder, $data['new']['system_group']);
 			$app->system->chmod($data['new']['document_root'].'/'.$log_folder, 0750);
-			$app->system->exec_safe('mountpoint -q ? || mount --bind ? ?', $data['new']['document_root'].'/'.$log_folder, '/var/log/ispconfig/httpd/'.$data['new']['domain'], $data['new']['document_root'].'/'.$log_folder);
+			$app->system->bind_mount('/var/log/ispconfig/httpd/'.$data['new']['domain'], $data['new']['document_root'].'/'.$log_folder);
 			//* add mountpoint to fstab
-			$fstab_line = '/var/log/ispconfig/httpd/'.$data['new']['domain'].' '.$data['new']['document_root'].'/'.$log_folder.'    none    bind,nofail';
-			$fstab_line .= @($web_config['network_filesystem'] == 'y')?',_netdev    0 0':'    0 0';
+			$fstab_line = $app->system->bind_mount_fstab_line('/var/log/ispconfig/httpd/'.$data['new']['domain'], $data['new']['document_root'].'/'.$log_folder, @($web_config['network_filesystem'] == 'y'));
 			$app->system->replaceLine('/etc/fstab', $fstab_line, $fstab_line, 1, 1);
 		}
 
@@ -968,7 +958,8 @@ class nginx_plugin {
 				unset($project_uid, $username_position, $xfs_projects);
 				unset($primitive_root, $df_output, $mb_hard, $mb_soft);
 			} else {
-				if($app->system->is_installed('setquota')) {
+				//* FreeBSD: ZFS user quota (set_user_quota() handles it)
+				if($app->system->is_freebsd() || $app->system->is_installed('setquota')) {
 					$app->system->set_user_quota($username, $blocks_soft, $blocks_hard);
 				}
 			}
@@ -1017,10 +1008,7 @@ class nginx_plugin {
 				}
 
 				if($web_config['add_web_users_to_sshusers_group'] == 'y') {
-					$command = 'usermod';
-					$command .= ' --groups sshusers';
-					$command .= ' ? 2>/dev/null';
-					$app->system->exec_safe($command, $data['new']['system_user']);
+					$app->system->user_set_groups($data['new']['system_user'], array('sshusers'));
 					if($nginx_chrooted) $app->system->exec_safe('chroot ? /bin/sh -c ?', $web_config['website_basedir'], 'usermod --groups sshusers '.escapeshellarg($data['new']['system_user']).' 2>/dev/null');
 				}
 
@@ -2229,10 +2217,10 @@ class nginx_plugin {
 		if($data['old']['type'] == 'vhost' || $data['old']['type'] == 'vhostsubdomain' || $data['old']['type'] == 'vhostalias'){
 			if(is_array($log_folders) && !empty($log_folders)){
 				foreach($log_folders as $log_folder){
-					$app->system->exec_safe('umount -l ? 2>/dev/null', $data['old']['document_root'].'/'.$log_folder);
+					$app->system->unmount($data['old']['document_root'].'/'.$log_folder);
 				}
 			} else {
-				$app->system->exec_safe('umount -l ? 2>/dev/null', $data['old']['document_root'].'/'.$log_folder);
+				$app->system->unmount($data['old']['document_root'].'/'.$log_folder);
 			}
 		}
 
@@ -2257,11 +2245,11 @@ class nginx_plugin {
 		//* remove mountpoint from fstab
 		if(is_array($log_folders) && !empty($log_folders)){
 			foreach($log_folders as $log_folder){
-				$fstab_line = '/var/log/ispconfig/httpd/'.$data['old']['domain'].' '.$data['old']['document_root'].'/'.$log_folder.'    none    bind';
+				$fstab_line = $app->system->bind_mount_fstab_prefix('/var/log/ispconfig/httpd/'.$data['old']['domain'], $data['old']['document_root'].'/'.$log_folder);
 				$app->system->removeLine('/etc/fstab', $fstab_line);
 			}
 		} else {
-			$fstab_line = '/var/log/ispconfig/httpd/'.$data['old']['domain'].' '.$data['old']['document_root'].'/'.$log_folder.'    none    bind';
+			$fstab_line = $app->system->bind_mount_fstab_prefix('/var/log/ispconfig/httpd/'.$data['old']['domain'], $data['old']['document_root'].'/'.$log_folder);
 			$app->system->removeLine('/etc/fstab', $fstab_line);
 		}
 		unset($log_folders);
@@ -2452,9 +2440,7 @@ class nginx_plugin {
 
 			if($data['old']['type'] == 'vhost') {
 				//delete the web user
-				$command = 'killall -u ? ; userdel';
-				$command .= ' ?';
-				$app->system->exec_safe($command, $data['old']['system_user'], $data['old']['system_user']);
+				$app->system->user_del($data['old']['system_user']);
 				if($nginx_chrooted) $app->system->exec_safe('chroot ? /bin/sh -c ?', $web_config['website_basedir'], 'killall -u '.escapeshellarg($data['old']['system_user']).' ; userdel '.escapeshellarg($data['old']['system_user']));
 
 			}
@@ -3413,7 +3399,7 @@ class nginx_plugin {
 			}
 
 			if($app->system->is_group('client'.$client_id)){
-				$app->system->exec_safe('groupdel ?', 'client'.$client_id);
+				$app->system->group_del('client'.$client_id);
 				$app->log('Removed group client'.$client_id, LOGLEVEL_DEBUG);
 			}
 		}
