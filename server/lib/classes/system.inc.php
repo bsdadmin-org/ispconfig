@@ -2361,6 +2361,195 @@ class system{
 		return $return_var == 0 ? true : false;
 	}
 
+	/*
+	 * OS abstraction for website users, groups and log mounts. The Linux branches run
+	 * the commands the web server plugins ran before; FreeBSD uses pw(8), pkill(1),
+	 * find(1) and nullfs.
+	 */
+
+	//* Login shell of users that may not log in
+	public function nologin_shell() {
+		return $this->is_freebsd() ? '/usr/sbin/nologin' : '/bin/false';
+	}
+
+	//* Runs a command built from parts with ? placeholders and their values
+	private function exec_parts($cmd, $args) {
+		return call_user_func_array(array($this, 'exec_safe'), array_merge(array($cmd), $args));
+	}
+
+	//* Adds a group, with a fixed gid when $gid is set
+	public function group_add($group, $gid = null) {
+		if($this->is_freebsd()) {
+			$cmd = 'pw groupadd ?';
+			$args = array($group);
+			if($gid !== null && $gid !== '') {
+				$cmd .= ' -g ?';
+				$args[] = $gid;
+			}
+		} else {
+			$cmd = 'groupadd';
+			$args = array();
+			if($gid !== null && $gid !== '') {
+				$cmd .= ' --gid ?';
+				$args[] = $gid;
+			}
+			$cmd .= ' ?';
+			$args[] = $group;
+		}
+		$this->exec_parts($cmd, $args);
+		return $this->last_exec_retcode() == 0;
+	}
+
+	public function group_del($group) {
+		$this->exec_safe($this->is_freebsd() ? 'pw groupdel ?' : 'groupdel ?', $group);
+		return $this->last_exec_retcode() == 0;
+	}
+
+	/*
+	 * Adds a user without creating the home directory. $uid null: the next free uid,
+	 * $shell null: nologin_shell(), '': the system default shell, $groups: supplementary groups.
+	 */
+	public function user_add($user, $group, $home, $uid = null, $shell = null, $groups = array()) {
+		if($shell === null) $shell = $this->nologin_shell();
+		$groups = implode(',', (array)$groups);
+		if($this->is_freebsd()) {
+			$cmd = 'pw useradd ? -d ? -g ?';
+			$args = array($user, $home, $group);
+			if($uid !== null && $uid !== '') {
+				$cmd .= ' -u ?';
+				$args[] = $uid;
+			}
+			if($groups != '') {
+				$cmd .= ' -G ?';
+				$args[] = $groups;
+			}
+			if($shell !== '') {
+				$cmd .= ' -s ?';
+				$args[] = $shell;
+			}
+		} else {
+			$cmd = 'useradd -M -d ? -g ?';
+			$args = array($home, $group);
+			if($uid !== null && $uid !== '') {
+				$cmd .= ' --uid ?';
+				$args[] = $uid;
+			}
+			if($groups != '') {
+				$cmd .= ' -G ?';
+				$args[] = $groups;
+			}
+			$cmd .= ' ?';
+			$args[] = $user;
+			if($shell !== '') {
+				$cmd .= ' -s ?';
+				$args[] = $shell;
+			}
+		}
+		$this->exec_parts($cmd, $args);
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* Ends the processes of the user and deletes the user (the home directory stays)
+	public function user_del($user) {
+		$this->exec_safe($this->is_freebsd() ? 'pkill -U ? ; pw userdel ?' : 'killall -u ? ; userdel ?', $user, $user);
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* Ends the processes of the user and sets a new home directory and primary group
+	public function user_move($user, $home, $group) {
+		if($this->is_freebsd()) {
+			$this->exec_safe('pkill -U ? ; pw usermod ? -d ? -g ? 2>/dev/null', $user, $user, $home, $group);
+		} else {
+			$this->exec_safe('killall -u ? ; usermod --home ? --gid ? ? 2>/dev/null', $user, $home, $group, $user);
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	public function user_set_group($user, $group) {
+		if($this->is_freebsd()) {
+			$this->exec_safe('pw usermod ? -g ? 2>/dev/null', $user, $group);
+		} else {
+			$this->exec_safe('usermod --gid ? ? 2>/dev/null', $group, $user);
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* Replaces the supplementary groups of the user
+	public function user_set_groups($user, $groups) {
+		$groups = implode(',', (array)$groups);
+		if($this->is_freebsd()) {
+			$this->exec_safe('pw usermod ? -G ? 2>/dev/null', $user, $groups);
+		} else {
+			$this->exec_safe('usermod --groups ? ? 2>/dev/null', $groups, $user);
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	/*
+	 * Gives the files below $path owned by $old_user:$old_group to $new_user:$new_group
+	 * ($old_user and $new_user '': only the group), without following symlinks.
+	 * GNU chown --from on Linux, find + chown -h on FreeBSD.
+	 */
+	public function chown_from($path, $old_user, $old_group, $new_user, $new_group) {
+		if($this->is_freebsd()) {
+			if($old_user == '') {
+				$this->exec_safe('find ? -group ? -exec chgrp -h ? {} +', $path, $old_group, $new_group);
+			} else {
+				$this->exec_safe('find ? -user ? -group ? -exec chown -h ? {} +', $path, $old_user, $old_group, $new_user.':'.$new_group);
+			}
+		} else {
+			if($old_user == '') {
+				$this->exec_safe('chown --recursive --from=:? :? ?', $old_group, $new_group, $path);
+			} else {
+				$this->exec_safe('chown --recursive --from=?:? ?:? ?', $old_user, $old_group, $new_user, $new_group, $path);
+			}
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* True when $path is a mount point
+	public function is_mountpoint($path) {
+		if($this->is_freebsd()) return $this->is_mounted($path);
+		$this->exec_safe('mountpoint -q ?', $path);
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* Mounts $source on $target (bind mount on Linux, nullfs on FreeBSD) unless $target is a mount point already
+	public function bind_mount($source, $target) {
+		if($this->is_freebsd()) {
+			if($this->is_mountpoint($target)) return true;
+			$this->exec_safe('mount -t nullfs ? ?', $source, $target);
+		} else {
+			$this->exec_safe('mountpoint -q ? || mount --bind ? ?', $target, $source, $target);
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* Unmounts $path: lazily on Linux; FreeBSD has no lazy unmount, a busy file system is unmounted with -f
+	public function unmount($path) {
+		if($this->is_freebsd()) {
+			if(!$this->is_mountpoint($path)) return true;
+			$this->exec_safe('umount ? 2>/dev/null || umount -f ? 2>/dev/null', $path, $path);
+		} else {
+			$this->exec_safe('umount -l ? 2>/dev/null', $path);
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* The /etc/fstab line of a bind (nullfs) mount
+	public function bind_mount_fstab_line($source, $target, $network_filesystem = false) {
+		if($this->is_freebsd()) {
+			//* late: mounted after the local and network file systems; failok: a missing directory does not stop the boot
+			return $source.' '.$target.'    nullfs    rw,late,failok    0 0';
+		}
+		return $source.' '.$target.'    none    bind,nofail'.($network_filesystem ? ',_netdev' : '').'    0 0';
+	}
+
+	//* The start of the /etc/fstab line of a bind mount, used to find and remove it
+	public function bind_mount_fstab_prefix($source, $target) {
+		return $source.' '.$target.($this->is_freebsd() ? '    nullfs' : '    none    bind');
+	}
+
 	function mount_backup_dir($backup_dir, $mount_cmd = '/usr/local/ispconfig/server/scripts/backup_dir_mount.sh'){
 		global $app, $conf;
 
@@ -2766,7 +2955,7 @@ class system{
 					$full_version = $matches[1];
 				}
 			}
-		} elseif(strstr(trim(file_get_contents('/etc/issue')), 'Ubuntu') || (is_file('/etc/os-release') && stristr(file_get_contents('/etc/os-release'), 'Ubuntu'))) {
+		} elseif((is_file('/etc/issue') && strstr(trim(file_get_contents('/etc/issue')), 'Ubuntu')) || (is_file('/etc/os-release') && stristr(file_get_contents('/etc/os-release'), 'Ubuntu'))) {
 			$dist = "ubuntu";
 			if(file_exists('/etc/os-release')) {
 				$os_release = file_get_contents('/etc/os-release');
