@@ -238,6 +238,10 @@ class installer_base extends stdClass {
 	}
 	*/
 
+	//* Distribution specific system setup, run by install.php and update.php; dist installers override it
+	public function configure_dist() {
+	}
+
 	public function set_immutable($path, $enable = true) {
 		if($path != '' && $path != '/' && strlen($path) > 6 && strpos($path, '..') === false && (is_file($path) || is_dir($path))) {
 			if($enable) {
