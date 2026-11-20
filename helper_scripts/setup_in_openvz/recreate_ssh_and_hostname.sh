@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -x
 echo "" > /etc/resolv.conf
 echo "" > /etc/hostname

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Script to configuring an ispconfig3 server in a Debian VPS
 # by calocen [at] gmail [dot] com
 

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # post-install.sh: run inside the container after the autoinstaller:
 #   docker exec -i -e PW=<MariaDB root password> -e APW=<ISPConfig admin password> -e MODE=ispc3|system <container> bash -s < post-install.sh
 # MODE=system: the autoinstaller ran without ISPConfig (ai-system-only.php)
