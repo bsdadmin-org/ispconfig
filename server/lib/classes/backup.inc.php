@@ -315,7 +315,22 @@ class backup
         $parts = preg_split('/\s+/', $df_output[0]);
         $file_system = isset($parts[1]) ? $parts[1] : '';
 
-        if ($file_system == 'xfs') {
+        if ($file_system == 'zfs') {
+            //* ZFS user quota of the dataset (bytes, one limit: soft = hard)
+            $dataset = isset($parts[0]) ? $parts[0] : '';
+            $app->system->exec_safe('zfs get -Hp -o value ? ? 2>/dev/null', 'userquota@' . $username, $dataset);
+            $out = $app->system->last_exec_out();
+            if ($app->system->last_exec_retcode() != 0 || !isset($out[0]) || !is_numeric($out[0])) {
+                return null;
+            }
+            $limit = intval(floatval($out[0]) / 1024);
+            return array(
+                'soft' => $limit,
+                'hard' => $limit,
+                'type' => 'zfs',
+                'device' => $dataset
+            );
+        } elseif ($file_system == 'xfs') {
             //* XFS quota
             exec('xfs_quota -x -c "quota -u ' . escapeshellarg($username) . '" 2>/dev/null', $quota_output);
             if (!empty($quota_output)) {
@@ -376,7 +391,9 @@ class backup
 
         $app->log('Temporarily doubling quota for user ' . $username . ' (soft: ' . $quota['soft'] . ' -> ' . $new_soft . ', hard: ' . $quota['hard'] . ' -> ' . $new_hard . ')', LOGLEVEL_DEBUG);
 
-        if ($quota['type'] == 'xfs') {
+        if ($quota['type'] == 'zfs') {
+            $app->system->exec_safe('zfs set ? ?', 'userquota@' . $username . '=' . $new_hard . 'K', $quota['device']);
+        } elseif ($quota['type'] == 'xfs') {
             $app->system->exec_safe("xfs_quota -x -c ? ?", "limit -u bsoft=" . $new_soft . "k bhard=" . $new_hard . "k " . $username, $quota['device']);
         } else {
             //* Standard quota uses blocks
@@ -403,7 +420,9 @@ class backup
 
         $app->log('Restoring original quota for user ' . $username . ' (soft: ' . $original_quota['soft'] . ', hard: ' . $original_quota['hard'] . ')', LOGLEVEL_DEBUG);
 
-        if ($original_quota['type'] == 'xfs') {
+        if ($original_quota['type'] == 'zfs') {
+            $app->system->exec_safe('zfs set ? ?', 'userquota@' . $username . '=' . ($original_quota['hard'] > 0 ? $original_quota['hard'] . 'K' : 'none'), $original_quota['device']);
+        } elseif ($original_quota['type'] == 'xfs') {
             $app->system->exec_safe("xfs_quota -x -c ? ?", "limit -u bsoft=" . $original_quota['soft'] . "k bhard=" . $original_quota['hard'] . "k " . $username, $original_quota['device']);
         } else {
             //* Standard quota uses blocks

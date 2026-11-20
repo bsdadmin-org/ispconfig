@@ -1704,6 +1704,7 @@ class system{
 	//* Sets the block limits (in 1K blocks) and the grace time of a user on all quota file systems; false when setquota failed
 	public function set_user_quota($username, $blocks_soft, $blocks_hard) {
 		global $app;
+		if($this->is_freebsd()) return $this->set_zfs_user_quota($username, $blocks_soft, $blocks_hard);
 		$this->exec_safe('setquota -u ? ? ? 0 0 -a 2>&1', $username, $blocks_soft, $blocks_hard);
 		$ok = ($this->last_exec_retcode() == 0);
 		//* no warning for unlimited users, servers without quota fail here too
@@ -1717,6 +1718,82 @@ class system{
 
 
 
+
+	/*
+	 * ZFS quotas (FreeBSD). ZFS has one hard limit per user and dataset
+	 * (userquota@<user>) and no grace time. The website quota is set on every
+	 * dataset that holds websites, like setquota -a sets it on every quota file
+	 * system.
+	 */
+
+	//* The mounted ZFS datasets that hold the websites: the one with website_basedir and the ones mounted below it
+	public function get_web_zfs_datasets() {
+		global $app, $conf;
+
+		$app->uses('getconf');
+		$web_config = $app->getconf->get_server_config($conf['server_id'], 'web');
+		$basedir = rtrim((isset($web_config['website_basedir']) && $web_config['website_basedir'] != '') ? $web_config['website_basedir'] : '/var/www', '/');
+
+		$datasets = array();
+		//* df -T: Filesystem Type 1K-blocks Used Avail Capacity Mounted-on
+		$this->exec_safe('df -T ? 2>/dev/null', $basedir);
+		$out = (array)$this->last_exec_out();
+		if($this->last_exec_retcode() == 0 && !empty($out)) {
+			$parts = preg_split('/\s+/', trim(end($out)));
+			if(isset($parts[1]) && $parts[1] == 'zfs') $datasets[] = $parts[0];
+		}
+		$this->exec_safe('zfs list -H -o name,mountpoint,mounted -t filesystem 2>/dev/null');
+		foreach((array)$this->last_exec_out() as $line) {
+			$parts = explode("\t", $line);
+			if(count($parts) == 3 && $parts[2] == 'yes' && strpos($parts[1], $basedir.'/') === 0) $datasets[] = $parts[0];
+		}
+		return array_values(array_unique($datasets));
+	}
+
+	//* Sets the ZFS user quota (in 1K blocks, the hard limit or else the soft limit, 0 = none) on the website datasets
+	public function set_zfs_user_quota($username, $blocks_soft, $blocks_hard) {
+		global $app;
+
+		$limit = ($blocks_hard > 0) ? $blocks_hard : $blocks_soft;
+		$value = ($limit > 0) ? intval($limit).'K' : 'none';
+		$datasets = $this->get_web_zfs_datasets();
+		if(empty($datasets)) {
+			if($limit > 0) $app->log('Setting the quota of user '.$username.' failed: the websites are not on a ZFS dataset', LOGLEVEL_WARN);
+			return false;
+		}
+		$ok = true;
+		foreach($datasets as $dataset) {
+			$this->exec_safe('zfs set ? ? 2>&1', 'userquota@'.$username.'='.$value, $dataset);
+			if($this->last_exec_retcode() != 0) {
+				$app->log('Setting the quota of user '.$username.' on '.$dataset.' failed: '.implode(' ', (array)$this->last_exec_out()), LOGLEVEL_WARN);
+				$ok = false;
+			}
+		}
+		return $ok;
+	}
+
+	/*
+	 * Used space and quota per user ($type 'user') or group ($type 'group') summed over the
+	 * website datasets: name => array('used' => KiB, 'quota' => KiB (0 = none), 'files' => n)
+	 */
+	public function get_zfs_quota_report($type = 'user') {
+		$report = array();
+		$cmd = ($type == 'group') ? 'zfs groupspace -Hp -o name,used,quota,objused ? 2>/dev/null' : 'zfs userspace -Hp -o name,used,quota,objused ? 2>/dev/null';
+		foreach($this->get_web_zfs_datasets() as $dataset) {
+			$this->exec_safe($cmd, $dataset);
+			foreach((array)$this->last_exec_out() as $line) {
+				$parts = explode("\t", $line);
+				if(count($parts) < 3) continue;
+				$name = $parts[0];
+				if(!isset($report[$name])) $report[$name] = array('used' => 0, 'quota' => 0, 'files' => 0);
+				$report[$name]['used'] += intval(floatval($parts[1]) / 1024);
+				//* the same limit is set on every dataset, it applies to each of them
+				$report[$name]['quota'] = max($report[$name]['quota'], is_numeric($parts[2]) ? intval(floatval($parts[2]) / 1024) : 0);
+				$report[$name]['files'] += (isset($parts[3]) && is_numeric($parts[3])) ? intval($parts[3]) : 0;
+			}
+		}
+		return $report;
+	}
 
 	/**
 	 * Get the current time

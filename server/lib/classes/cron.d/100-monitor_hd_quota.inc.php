@@ -70,7 +70,20 @@ class cronjob_monitor_hd_quota extends cronjob {
 		//* The state of the harddisk_quota.
 		$state = 'ok';
 
-		if(!$app->system->is_installed('setquota')) {
+		if($app->system->is_freebsd()) {
+			//* ZFS user and group quotas of the website datasets (KiB, ZFS has one limit: soft = hard)
+			$data = array('user' => array(), 'group' => array());
+			foreach($app->system->get_zfs_quota_report('user') as $username => $row) {
+				if(preg_match('/^web\d+$/', $username)) {
+					$data['user'][$username] = array('used' => $row['used'], 'soft' => $row['quota'], 'hard' => $row['quota'], 'files' => $row['files']);
+				}
+			}
+			foreach($app->system->get_zfs_quota_report('group') as $groupname => $row) {
+				if(substr($groupname, 0, 6) == 'client') {
+					$data['group'][$groupname] = array('used' => $row['used'], 'soft' => $row['quota'], 'hard' => $row['quota']);
+				}
+			}
+		} elseif(!$app->system->is_installed('setquota')) {
 			//* No Quota on this System ...
 
 			//* Get Limits for Calculation
