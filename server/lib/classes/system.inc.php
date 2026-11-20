@@ -2005,16 +2005,26 @@ class system{
 		}
 
 		if($path != '' && $path != '/' && strlen($path) > 6 && strpos($path, '..') === false && (is_file($path) || is_dir($path))) {
-			if($enable) {
-				$this->exec_safe('chattr +i ?', $path);
-			} else {
-				$this->exec_safe('chattr -i ?', $path);
-			}
+			$this->set_immutable_flag($path, $enable);
 
 			if($enable === false && $recursive === true && is_dir($path)) {
 				// only allow when removing immutable
-				$this->exec_safe('chattr -R -i ?', $path);
+				$this->set_immutable_flag($path, false, true);
 			}
+		}
+	}
+
+	/*
+	 * Sets or clears the immutable flag: chattr +i/-i on Linux, chflags schg/noschg
+	 * on FreeBSD. Like +i, schg keeps anyone, root included, from changing the file
+	 * or the entries of the directory. It can only be cleared at securelevel 0 or
+	 * lower, so the protection needs kern.securelevel <= 0 to be manageable.
+	 */
+	private function set_immutable_flag($path, $enable, $recursive = false) {
+		if($this->is_freebsd()) {
+			$this->exec_safe('chflags ' . ($recursive ? '-R ' : '') . ($enable ? 'schg' : 'noschg') . ' ?', $path);
+		} else {
+			$this->exec_safe('chattr ' . ($recursive ? '-R ' : '') . ($enable ? '+i' : '-i') . ' ?', $path);
 		}
 	}
 
@@ -2071,12 +2081,12 @@ class system{
 		if ($protect === true && isset($web_config['web_folder_protection']) && $web_config['web_folder_protection'] === 'y') {
 			// Add protection
 			if ($document_root !== '' && $document_root !== '/' && strlen($document_root) > 6 && strpos($document_root, '..') === false) {
-				$this->exec_safe('chattr +i ?', $document_root);
+				$this->set_immutable_flag($document_root, true);
 			}
 		} else {
 			// Remove protection
 			if ($document_root !== '' && $document_root !== '/' && strlen($document_root) > 6 && strpos($document_root, '..') === false) {
-				$this->exec_safe('chattr -i ?', $document_root);
+				$this->set_immutable_flag($document_root, false);
 			}
 		}
 
