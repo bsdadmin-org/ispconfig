@@ -2561,6 +2561,21 @@ class system{
 		return $this->last_exec_retcode() == 0;
 	}
 
+	/*
+	 * Option for tar after the archive name: FreeBSD's tar (bsdtar) archives and, as root,
+	 * restores file flags, so an immutable (schg) website folder would come back immutable.
+	 * GNU tar does not store file flags.
+	 */
+	public function tar_no_flags_option() {
+		return $this->is_freebsd() ? ' --no-fflags' : '';
+	}
+
+	//* rm -rf that does not cross into other file systems (GNU --one-file-system, BSD -x)
+	public function remove_tree_one_fs($path) {
+		$this->exec_safe($this->is_freebsd() ? 'rm -rfx ?' : 'rm -rf --one-file-system ?', $path);
+		return $this->last_exec_retcode() == 0;
+	}
+
 	//* True when $path is a mount point
 	public function is_mountpoint($path) {
 		if($this->is_freebsd()) return $this->is_mounted($path);
