@@ -2644,6 +2644,171 @@ class system{
 		];
 	}
 
+	/*
+	 * OS abstraction for the system information used by the monitor jobs.
+	 * Linux reads /proc as before, FreeBSD uses sysctl(8) and its own tools.
+	 */
+
+	//* True when the server runs on FreeBSD
+	public function is_freebsd() {
+		return PHP_OS_FAMILY == 'BSD' && php_uname('s') == 'FreeBSD';
+	}
+
+	//* Values of sysctl variables (FreeBSD) as name => value; unknown names are left out
+	public function sysctl_values($names) {
+		$names = array_values((array)$names);
+		if(empty($names)) return array();
+		$args = array_merge(array('sysctl -e' . str_repeat(' ?', count($names)) . ' 2>/dev/null'), $names);
+		call_user_func_array(array($this, 'exec_safe'), $args);
+		$values = array();
+		foreach((array)$this->last_exec_out() as $line) {
+			$parts = explode('=', $line, 2);
+			if(count($parts) == 2) $values[$parts[0]] = trim($parts[1]);
+		}
+		return $values;
+	}
+
+	//* Seconds since boot, false when unknown
+	public function get_uptime() {
+		if($this->is_freebsd()) {
+			//* kern.boottime: { sec = 1795210666, usec = 312798 } Fri Nov 20 14:37:46 2026
+			$values = $this->sysctl_values('kern.boottime');
+			if(isset($values['kern.boottime']) && preg_match('/sec = (\d+)/', $values['kern.boottime'], $matches)) {
+				return max(0, time() - intval($matches[1]));
+			}
+			return false;
+		}
+		$tmp = @file_get_contents('/proc/uptime');
+		if($tmp === false) return false;
+		return floatval(strtok($tmp, ' '));
+	}
+
+	//* Load averages of the last 1, 5 and 15 minutes
+	public function get_load_average() {
+		//* getloadavg(3) reads /proc/loadavg on Linux and vm.loadavg on FreeBSD
+		$load = sys_getloadavg();
+		if(!is_array($load) || count($load) < 3) return array(0, 0, 0);
+		//* /proc/loadavg has two decimals, FreeBSD's fixed-point values have more
+		return array_map(function($value) { return round(floatval($value), 2); }, array_slice($load, 0, 3));
+	}
+
+	/*
+	 * Memory and swap in bytes, keyed like /proc/meminfo (MemTotal, MemFree,
+	 * MemAvailable, SwapTotal, SwapFree, ...). On Linux every /proc/meminfo line
+	 * is returned (lines without a kB unit as 0, as the mem_usage monitor did).
+	 */
+	public function get_memory_info() {
+		$meminfo = array();
+		if($this->is_freebsd()) {
+			$values = $this->sysctl_values(array('hw.physmem', 'hw.pagesize', 'vm.stats.vm.v_free_count',
+				'vm.stats.vm.v_active_count', 'vm.stats.vm.v_inactive_count', 'vm.stats.vm.v_laundry_count',
+				'vm.stats.vm.v_wire_count', 'kstat.zfs.misc.arcstats.size', 'vm.swap_total'));
+			if(!isset($values['hw.physmem']) || !isset($values['hw.pagesize'])) return $meminfo;
+			$page = floatval($values['hw.pagesize']);
+			$pages = function($name) use ($values, $page) {
+				return isset($values[$name]) ? floatval($values[$name]) * $page : 0;
+			};
+			$meminfo['MemTotal'] = floatval($values['hw.physmem']);
+			$meminfo['MemFree'] = $pages('vm.stats.vm.v_free_count');
+			//* free and inactive pages can be handed out without paging
+			$meminfo['MemAvailable'] = $meminfo['MemFree'] + $pages('vm.stats.vm.v_inactive_count');
+			$meminfo['Active'] = $pages('vm.stats.vm.v_active_count');
+			$meminfo['Inactive'] = $pages('vm.stats.vm.v_inactive_count');
+			$meminfo['Laundry'] = $pages('vm.stats.vm.v_laundry_count');
+			$meminfo['Wired'] = $pages('vm.stats.vm.v_wire_count');
+			if(isset($values['kstat.zfs.misc.arcstats.size'])) $meminfo['ZFS ARC'] = floatval($values['kstat.zfs.misc.arcstats.size']);
+			$meminfo['SwapTotal'] = isset($values['vm.swap_total']) ? floatval($values['vm.swap_total']) : 0;
+			//* swapinfo -k: Device 1K-blocks Used Avail Capacity, plus a Total line with more than one device
+			$swap_used = 0;
+			$this->exec_safe('swapinfo -k 2>/dev/null');
+			foreach((array)$this->last_exec_out() as $line) {
+				$parts = preg_split('/\s+/', trim($line));
+				if(count($parts) >= 4 && $parts[0] != 'Device' && $parts[0] != 'Total' && is_numeric($parts[2])) {
+					$swap_used += floatval($parts[2]) * 1024;
+				}
+			}
+			$meminfo['SwapFree'] = max(0, $meminfo['SwapTotal'] - $swap_used);
+			return $meminfo;
+		}
+
+		$data = @file_get_contents('/proc/meminfo');
+		if($data === false) return $meminfo;
+		foreach(explode("\n", $data) as $line) {
+			$part = explode(':', $line, 2);
+			if(count($part) == 2) {
+				$tmp = explode(' ', trim($part[1]));
+				$meminfo[trim($part[0])] = (isset($tmp[1]) && $tmp[1] == 'kB') ? $tmp[0] * 1024 : 0;
+			}
+		}
+		return $meminfo;
+	}
+
+	//* Interface of the default IPv4 route, null when there is none
+	public function get_default_interface() {
+		if($this->is_freebsd()) {
+			//* route -n get default prints "interface: vtnet0"
+			$this->exec_safe('route -n get default 2>/dev/null');
+			foreach((array)$this->last_exec_out() as $line) {
+				if(preg_match('/^\s*interface:\s*(\S+)/', $line, $matches)) return $matches[1];
+			}
+			return null;
+		}
+
+		//* default via 192.168.1.1 dev eth0 proto static metric 100
+		$this->exec_safe("ip route | grep '^default'");
+		$output = $this->last_exec_out();
+		if($this->last_exec_retcode() !== 0 || empty($output)) return null;
+		$parts = preg_split('/\s+/', $output[0]);
+		$index = array_search('dev', $parts);
+		if($index !== false && isset($parts[$index + 1])) return $parts[$index + 1];
+		return null;
+	}
+
+	//* Received and sent bytes of a network interface since boot: array(rx, tx)
+	public function get_network_bytes($interface) {
+		if($this->is_freebsd()) {
+			$this->exec_safe('netstat -ibn -I ? --libxo json 2>/dev/null', $interface);
+			$json = json_decode(implode("\n", (array)$this->last_exec_out()), true);
+			if(isset($json['statistics']['interface']) && is_array($json['statistics']['interface'])) {
+				foreach($json['statistics']['interface'] as $row) {
+					//* the <Link#N> row counts all traffic of the interface, the address rows only their own
+					if(isset($row['network']) && strpos($row['network'], '<Link#') === 0) {
+						return array(isset($row['received-bytes']) ? $row['received-bytes'] : 0, isset($row['sent-bytes']) ? $row['sent-bytes'] : 0);
+					}
+				}
+			}
+			return array(0, 0);
+		}
+
+		$data = @file('/proc/net/dev');
+		if(!empty($data)) {
+			foreach($data as $line) {
+				//* <interface>: <rx bytes> ... <tx bytes> ...
+				$parts = explode(':', $line, 2);
+				if(count($parts) == 2 && trim($parts[0]) === $interface) {
+					$values = preg_split('/\s+/', trim($parts[1]));
+					return array($values[0], $values[8]);
+				}
+			}
+		}
+		return array(0, 0);
+	}
+
+	/*
+	 * df -PhT output of the real file systems (header line first, each file system once):
+	 * Filesystem Type Size Used Avail Use% Mounted-on
+	 */
+	public function get_disk_usage_output() {
+		if($this->is_freebsd()) {
+			//* "no" negates the whole list; nullfs mounts repeat a file system that is already listed
+			$cmd = "df -PhT -t nodevfs,fdescfs,procfs,linprocfs,linsysfs,nullfs,autofs 2>/dev/null | awk '!x[$1]++'";
+		} else {
+			$cmd = "df -PhT -x simfs -x squashfs -x efivarfs | awk '!x[$1]++' 2>/dev/null";
+		}
+		$this->exec_safe($cmd);
+		return implode("\n", (array)$this->last_exec_out());
+	}
+
 	public function is_allowed_path($path) {
 		global $app;
 
