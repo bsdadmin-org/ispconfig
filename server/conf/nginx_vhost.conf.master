@@ -235,7 +235,7 @@ server {
 <tmpl_if name='php' op='==' value='php-fpm'>
         location @php {
             try_files $uri =404;
-            include /etc/nginx/fastcgi_params;
+            include fastcgi_params;
 <tmpl_if name='use_tcp'>
             fastcgi_pass 127.0.0.1:<tmpl_var name='fpm_port'>;
 </tmpl_if>
@@ -257,7 +257,7 @@ server {
 	<tmpl_if name='php' op='==' value='hhvm'>
 			location @php {
 				try_files $uri =404;
-				include /etc/nginx/fastcgi_params;
+				include fastcgi_params;
 				fastcgi_pass unix:/var/run/hhvm/hhvm.<tmpl_var name='system_user'>.sock;
 				fastcgi_index index.php;
 <tmpl_if name='php_fpm_chroot'>
@@ -274,7 +274,7 @@ server {
 
 			location @phpfallback {
 				try_files $uri =404;
-				include /etc/nginx/fastcgi_params;
+				include fastcgi_params;
 <tmpl_if name='use_tcp'>
 				fastcgi_pass 127.0.0.1:<tmpl_var name='fpm_port'>;
 </tmpl_if>
@@ -303,7 +303,7 @@ server {
 <tmpl_if name='cgi' op='==' value='y'>
         location /cgi-bin/ {
             try_files $uri =404;
-            include /etc/nginx/fastcgi_params;
+            include fastcgi_params;
             root <tmpl_var name='document_root'>;
             gzip off;
             fastcgi_pass  unix:/var/run/fcgiwrap.socket;
