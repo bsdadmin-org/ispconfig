@@ -4696,6 +4696,49 @@ class installer_base extends stdClass {
 
 	}
 
+	private $_last_exec_out = null;
+	private $_last_exec_retcode = null;
+
+	public function last_exec_out() {
+		return $this->_last_exec_out;
+	}
+
+	public function last_exec_retcode() {
+		return $this->_last_exec_retcode;
+	}
+
+	/*
+	 * Copy of exec_safe() from server/lib/classes/system.inc.php, adapted to avoid $app:
+	 * replaces each ? in $cmd with the next argument, shell-quoted, and runs the command.
+	 */
+	public function exec_safe($cmd) {
+		$args = func_get_args();
+		array_shift($args);
+		if(count($args) != substr_count($cmd, '?')) {
+			trigger_error('Placeholder count not matching argument list.', E_USER_WARNING);
+			$this->_last_exec_out = array();
+			$this->_last_exec_retcode = 127;
+			return false;
+		}
+		$pos = 0;
+		foreach($args as $value) {
+			$pos = strpos($cmd, '?', $pos);
+			if($pos === false) {
+				break;
+			}
+			$value = escapeshellarg($value);
+			$cmd = substr_replace($cmd, $value, $pos, 1);
+			$pos += strlen($value);
+		}
+
+		$this->_last_exec_out = null;
+		$this->_last_exec_retcode = null;
+		$ret = exec($cmd, $this->_last_exec_out, $this->_last_exec_retcode);
+		ilog('exec_safe cmd: ' . $cmd . ' - return code: ' . $this->_last_exec_retcode);
+
+		return $ret;
+	}
+
 	public function getinitcommand($servicename, $action, $init_script_directory = ''){
 		global $conf;
 		// upstart
