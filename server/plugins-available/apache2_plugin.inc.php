@@ -1102,7 +1102,7 @@ class apache2_plugin {
 			if($web_config['security_level'] == 20) {
 				$app->system->exec_safe('chown -h ?:? ?', $username, $groupname, $data['new']['document_root'].'/' . $web_folder);
 			} else {
-				$app->system->exec_safe('chown -h root:root ?', $data['new']['document_root'].'/' . $web_folder);
+				$app->system->exec_safe('chown -h root:0 ?', $data['new']['document_root'].'/' . $web_folder);
 			}
 		}
 
@@ -1153,7 +1153,7 @@ class apache2_plugin {
 
 				//* Chown all default directories
 				$app->system->chown($data['new']['document_root'], 'root');
-				$app->system->chgrp($data['new']['document_root'], 'root');
+				$app->system->chgrp($data['new']['document_root'], 0);
 				$app->system->chown($data['new']['document_root'].'/cgi-bin', $username);
 				$app->system->chgrp($data['new']['document_root'].'/cgi-bin', $groupname);
 				if(realpath($data['new']['document_root'].'/'.$log_folder . '/error.log') == '/var/log/ispconfig/httpd/'.$data['new']['domain'].'/error.log') {
@@ -1161,7 +1161,7 @@ class apache2_plugin {
 					$app->system->chgrp($data['new']['document_root'].'/'.$log_folder, $groupname, false);
 				}
 				$app->system->chown($data['new']['document_root'].'/ssl', 'root');
-				$app->system->chgrp($data['new']['document_root'].'/ssl', 'root');
+				$app->system->chgrp($data['new']['document_root'].'/ssl', 0);
 				$app->system->chown($data['new']['document_root'].'/tmp', $username);
 				$app->system->chgrp($data['new']['document_root'].'/tmp', $groupname);
 				$app->system->chown($data['new']['document_root'].'/web', $username);
@@ -1195,7 +1195,7 @@ class apache2_plugin {
 				}
 
 				$app->system->chown($data['new']['document_root'], 'root');
-				$app->system->chgrp($data['new']['document_root'], 'root');
+				$app->system->chgrp($data['new']['document_root'], 0);
 				$app->system->chown($data['new']['document_root'].'/cgi-bin', $username);
 				$app->system->chgrp($data['new']['document_root'].'/cgi-bin', $groupname);
 				if(realpath($data['new']['document_root'].'/'.$log_folder . '/error.log') == '/var/log/ispconfig/httpd/'.$data['new']['domain'].'/error.log') {
@@ -1204,7 +1204,7 @@ class apache2_plugin {
 				}
 
 				$app->system->chown($data['new']['document_root'].'/ssl', 'root');
-				$app->system->chgrp($data['new']['document_root'].'/ssl', 'root');
+				$app->system->chgrp($data['new']['document_root'].'/ssl', 0);
 				$app->system->chown($data['new']['document_root'].'/tmp', $username);
 				$app->system->chgrp($data['new']['document_root'].'/tmp', $groupname);
 				$app->system->chown($data['new']['document_root'].'/web', $username);

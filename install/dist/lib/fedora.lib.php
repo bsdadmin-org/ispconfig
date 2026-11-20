@@ -96,7 +96,7 @@ class installer_dist extends installer_base {
 		wf("$config_dir/$configfile", $content);
 
 		exec("chmod 660 $config_dir/$configfile");
-		exec("chown root:root $config_dir/$configfile");
+		exec("chown root:0 $config_dir/$configfile");
 
 		//* authdaemonrc
 		$configfile = $conf['courier']['config_dir'].'/authdaemonrc';
@@ -274,7 +274,7 @@ class installer_dist extends installer_base {
 		wf("$config_dir/$configfile", $content);
 
 		exec("chmod 600 $config_dir/$configfile");
-		exec("chown root:root $config_dir/$configfile");
+		exec("chown root:0 $config_dir/$configfile");
 
 		// Dovecot shall ignore mounts in website directory
 		if(is_installed('doveadm')) exec("doveadm mount add '/var/www/*' ignore > /dev/null 2> /dev/null");
@@ -419,7 +419,7 @@ class installer_dist extends installer_base {
 		$content = str_replace('{server_id}', $conf["server_id"], $content);
 		wf("$config_dir/$configfile", $content);
 		exec("chmod 600 $config_dir/$configfile");
-		exec("chown root:root $config_dir/$configfile");
+		exec("chown root:0 $config_dir/$configfile");
 
 		// copy our customized copy of pureftpd.conf to the pure-ftpd config directory
 		$content = rfsel($conf['ispconfig_install_dir'].'/server/conf-custom/install/fedora_pureftpd_conf.master', 'tpl/fedora_pureftpd_conf.master');
@@ -454,7 +454,7 @@ class installer_dist extends installer_base {
 		$content = str_replace('{server_id}', $conf["server_id"], $content);
 		wf($conf["mydns"]["config_dir"].'/'.$configfile, $content);
 		exec('chmod 600 '.$conf["mydns"]["config_dir"].'/'.$configfile);
-		exec('chown root:root '.$conf["mydns"]["config_dir"].'/'.$configfile);
+		exec('chown root:0 '.$conf["mydns"]["config_dir"].'/'.$configfile);
 
 	}
 
@@ -849,7 +849,7 @@ class installer_dist extends installer_base {
 		}
 
 		// chown install dir to root and chmod 755
-		$command = 'chown root:root '.$install_dir;
+		$command = 'chown root:0 '.$install_dir;
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 		$command = 'chmod 755 '.$install_dir;
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
@@ -867,11 +867,11 @@ class installer_dist extends installer_base {
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 
 		//* chown the server files to the root user and group
-		$command = 'chown -R root:root '.$install_dir.'/server';
+		$command = 'chown -R root:0 '.$install_dir.'/server';
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 
 		//* chown the security files to the root user and group
-		$command = 'chown -R root:root '.$install_dir.'/security';
+		$command = 'chown -R root:0 '.$install_dir.'/security';
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 
 		//* chown the security directory and security_settings.ini to root:ispconfig
@@ -917,7 +917,7 @@ class installer_dist extends installer_base {
 		//* make sure that the server config file (not the interface one) is only readable by the root user
 		chmod($install_dir.'/server/lib/config.inc.php', 0600);
 		chown($install_dir.'/server/lib/config.inc.php', 'root');
-		chgrp($install_dir.'/server/lib/config.inc.php', 'root');
+		chgrp($install_dir.'/server/lib/config.inc.php', 0);
 
 		//* Make sure thet the interface config file is readable by user ispconfig only
 		chmod($install_dir.'/interface/lib/config.inc.php', 0600);
@@ -926,12 +926,12 @@ class installer_dist extends installer_base {
 
 		if(@is_file("$install_dir/server/lib/mysql_clientdb.conf")) {
 			exec("chmod 600 $install_dir/server/lib/mysql_clientdb.conf");
-			exec("chown root:root $install_dir/server/lib/mysql_clientdb.conf");
+			exec("chown root:0 $install_dir/server/lib/mysql_clientdb.conf");
 		}
 
 		if(@is_file("$install_dir/server/lib/postgresql_clientdb.conf")) {
 			exec("chmod 600 $install_dir/server/lib/postgresql_clientdb.conf");
-			exec("chown root:root $install_dir/server/lib/postgresql_clientdb.conf");
+			exec("chown root:0 $install_dir/server/lib/postgresql_clientdb.conf");
 		}
 
 		if(is_dir($install_dir.'/interface/invoices')) {
@@ -939,7 +939,7 @@ class installer_dist extends installer_base {
 			exec('chown -R ispconfig:ispconfig '.escapeshellarg($install_dir.'/interface/invoices'));
 		}
 
-		exec('chown -R root:root /usr/local/ispconfig/interface/ssl');
+		exec('chown -R root:0 /usr/local/ispconfig/interface/ssl');
 
 		// TODO: FIXME: add the www-data user to the ispconfig group. This is just for testing
 		// and must be fixed as this will allow the apache user to read the ispconfig files.

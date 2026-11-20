@@ -2146,7 +2146,7 @@ class installer_base extends stdClass {
 
 		chmod($config_dir.'/'.$configfile, 0600);
 		chown($config_dir.'/'.$configfile, 'root');
-		chgrp($config_dir.'/'.$configfile, 'root');
+		chgrp($config_dir.'/'.$configfile, 0);
 
 		// Dovecot shall ignore mounts in website directory
 		if(is_installed('doveadm')) exec("doveadm mount add '/var/www/*' ignore > /dev/null 2> /dev/null");
@@ -2672,7 +2672,7 @@ class installer_base extends stdClass {
 		wf($config_dir.'/'.$configfile, $content);
 		chmod($config_dir.'/'.$configfile, 0600);
 		chown($config_dir.'/'.$configfile, 'root');
-		chgrp($config_dir.'/'.$configfile, 'root');
+		chgrp($config_dir.'/'.$configfile, 0);
 		// **enable chrooting
 		//exec('mkdir -p '.$config_dir.'/conf/ChrootEveryone');
 		exec('echo "yes" > '.$config_dir.'/conf/ChrootEveryone');
@@ -2711,7 +2711,7 @@ class installer_base extends stdClass {
 		wf($conf['mydns']['config_dir'].'/'.$configfile, $content);
 		chmod($conf['mydns']['config_dir'].'/'.$configfile, 0600);
 		chown($conf['mydns']['config_dir'].'/'.$configfile, 'root');
-		chgrp($conf['mydns']['config_dir'].'/'.$configfile, 'root');
+		chgrp($conf['mydns']['config_dir'].'/'.$configfile, 0);
 
 	}
 
@@ -2747,7 +2747,7 @@ class installer_base extends stdClass {
 		wf($conf['powerdns']['config_dir'].'/'.$configfile, $content);
 		chmod($conf['powerdns']['config_dir'].'/'.$configfile, 0600);
 		chown($conf['powerdns']['config_dir'].'/'.$configfile, 'root');
-		chgrp($conf['powerdns']['config_dir'].'/'.$configfile, 'root');
+		chgrp($conf['powerdns']['config_dir'].'/'.$configfile, 0);
 
 
 	}
@@ -3074,7 +3074,7 @@ class installer_base extends stdClass {
 		$content = str_replace('{config_dir}', $conf['squid']['config_dir'], $content);
 		wf($conf["squid"]["config_dir"].'/'.$configfile, $content);
 		exec('chmod 600 '.$conf["squid"]["config_dir"].'/'.$configfile);
-		exec('chown root:root '.$conf["squid"]["config_dir"].'/'.$configfile);
+		exec('chown root:0 '.$conf["squid"]["config_dir"].'/'.$configfile);
 	}
 
 	public function configure_apparmor() {
@@ -3106,7 +3106,7 @@ class installer_base extends stdClass {
 			$content = rf("tpl/".$configfile.".master");
 			wf('/etc/ufw/ufw.conf', $content);
 			exec('chmod 600 /etc/ufw/ufw.conf');
-			exec('chown root:root /etc/ufw/ufw.conf');
+			exec('chown root:0 /etc/ufw/ufw.conf');
 		}
 	}
 
@@ -3196,7 +3196,7 @@ class installer_base extends stdClass {
 		wf($conf['vlogger']['config_dir'].'/'.$configfile, $content);
 		chmod($conf['vlogger']['config_dir'].'/'.$configfile, 0600);
 		chown($conf['vlogger']['config_dir'].'/'.$configfile, 'root');
-		chgrp($conf['vlogger']['config_dir'].'/'.$configfile, 'root');
+		chgrp($conf['vlogger']['config_dir'].'/'.$configfile, 0);
 
 	}
 
@@ -3975,7 +3975,7 @@ class installer_base extends stdClass {
 			}
 		}
 
-		exec("chown -R root:root $ssl_dir");
+		exec("chown -R root:0 $ssl_dir");
 	}
 
 	//* Puts the values of the previous security_settings.ini into the new one, unless conf-custom holds the settings
@@ -4197,7 +4197,7 @@ class installer_base extends stdClass {
 
 
 		// chown install dir to root and chmod 755
-		$command = 'chown root:root '.$install_dir;
+		$command = 'chown root:0 '.$install_dir;
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 		$command = 'chmod 755 '.$install_dir;
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
@@ -4219,11 +4219,11 @@ class installer_base extends stdClass {
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 
 		//* chown the server files to the root user and group
-		$command = 'chown -R root:root '.$install_dir.'/server';
+		$command = 'chown -R root:0 '.$install_dir.'/server';
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 
 		//* chown the security files to the root user and group
-		$command = 'chown -R root:root '.$install_dir.'/security';
+		$command = 'chown -R root:0 '.$install_dir.'/security';
 		caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
 
 		//* chown the security directory and security_settings.ini to root:ispconfig
@@ -4274,7 +4274,7 @@ class installer_base extends stdClass {
 		//* make sure that the server config file (not the interface one) is only readable by the root user
 		chmod($install_dir.'/server/lib/config.inc.php', 0600);
 		chown($install_dir.'/server/lib/config.inc.php', 'root');
-		chgrp($install_dir.'/server/lib/config.inc.php', 'root');
+		chgrp($install_dir.'/server/lib/config.inc.php', 0);
 
 		//* Make sure thet the interface config file is readable by user ispconfig only
 		chmod($install_dir.'/interface/lib/config.inc.php', 0600);
@@ -4283,18 +4283,18 @@ class installer_base extends stdClass {
 
 		chmod($install_dir.'/server/lib/remote_action.inc.php', 0600);
 		chown($install_dir.'/server/lib/remote_action.inc.php', 'root');
-		chgrp($install_dir.'/server/lib/remote_action.inc.php', 'root');
+		chgrp($install_dir.'/server/lib/remote_action.inc.php', 0);
 
 		if(@is_file($install_dir.'/server/lib/mysql_clientdb.conf')) {
 			chmod($install_dir.'/server/lib/mysql_clientdb.conf', 0600);
 			chown($install_dir.'/server/lib/mysql_clientdb.conf', 'root');
-			chgrp($install_dir.'/server/lib/mysql_clientdb.conf', 'root');
+			chgrp($install_dir.'/server/lib/mysql_clientdb.conf', 0);
 		}
 
 		if(@is_file($install_dir.'/server/lib/postgresql_clientdb.conf')) {
 			chmod($install_dir.'/server/lib/postgresql_clientdb.conf', 0600);
 			chown($install_dir.'/server/lib/postgresql_clientdb.conf', 'root');
-			chgrp($install_dir.'/server/lib/postgresql_clientdb.conf', 'root');
+			chgrp($install_dir.'/server/lib/postgresql_clientdb.conf', 0);
 		}
 
 		if(is_dir($install_dir.'/interface/invoices')) {
@@ -4302,7 +4302,7 @@ class installer_base extends stdClass {
 			exec('chown -R ispconfig:ispconfig '.escapeshellarg($install_dir.'/interface/invoices'));
 		}
 
-		exec('chown -R root:root /usr/local/ispconfig/interface/ssl');
+		exec('chown -R root:0 /usr/local/ispconfig/interface/ssl');
 
 		// TODO: FIXME: add the www-data user to the ispconfig group. This is just for testing
 		// and must be fixed as this will allow the apache user to read the ispconfig files.
@@ -4569,7 +4569,7 @@ class installer_base extends stdClass {
 		wf($install_dir.'/server/lib/mysql_clientdb.conf', $content);
 		chmod($install_dir.'/server/lib/mysql_clientdb.conf', 0600);
 		chown($install_dir.'/server/lib/mysql_clientdb.conf', 'root');
-		chgrp($install_dir.'/server/lib/mysql_clientdb.conf', 'root');
+		chgrp($install_dir.'/server/lib/mysql_clientdb.conf', 0);
 
 	}
 
@@ -4653,7 +4653,7 @@ class installer_base extends stdClass {
 						file_put_contents($mount_script, $mount_command);
 						chmod($mount_script, 0755);
 						chown($mount_script, 'root');
-						chgrp($mount_script, 'root');
+						chgrp($mount_script, 0);
 						break;
 					}
 				}

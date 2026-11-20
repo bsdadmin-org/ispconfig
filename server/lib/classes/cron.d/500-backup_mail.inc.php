@@ -96,7 +96,7 @@ class cronjob_backup_mail extends cronjob {
 					if($rec['backup_interval'] == 'daily' or ($rec['backup_interval'] == 'weekly' && date('w') == 0) or ($rec['backup_interval'] == 'monthly' && date('d') == '01')) {
 
 						$backupusername = 'root';
-						$backupgroup = 'root';
+						$backupgroup = 0;
 						if ($global_config['backups_include_into_web_quota'] == 'y') {
 							// this only works, if mail and webdomains are on the same server
 							// find webdomain fitting to maildomain

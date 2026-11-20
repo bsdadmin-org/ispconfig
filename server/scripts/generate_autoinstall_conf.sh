@@ -213,7 +213,7 @@ EOF
 
 # Set secure permissions
 chmod 600 "$OUTPUT_FILE"
-chown root:root "$OUTPUT_FILE"
+chown root:0 "$OUTPUT_FILE"
 
 echo ""
 echo -e "${GREEN}=============================================="

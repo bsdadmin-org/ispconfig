@@ -115,7 +115,7 @@ class postfix_server_plugin {
 			file_put_contents('/etc/postfix/sasl_passwd', $content);
 			chmod('/etc/postfix/sasl_passwd', 0600);
 			chown('/etc/postfix/sasl_passwd', 'root');
-			chgrp('/etc/postfix/sasl_passwd', 'root');
+			chgrp('/etc/postfix/sasl_passwd', 0);
 			if (count($other_maps) == count($sasl_maps)) {
 				$map_type = trim(shell_exec('postconf -h default_database_type 2>/dev/null'));
 				if ($map_type === '' || $map_type === false) $map_type = 'hash';

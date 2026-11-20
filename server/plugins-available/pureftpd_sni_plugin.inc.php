@@ -61,7 +61,7 @@ class pureftpd_sni_plugin {
 				file_put_contents($pem_file, $content);
 				chmod($pem_file, 0600);
 				chown($pem_file, 'root');
-				chgrp($pem_file, 'root');
+				chgrp($pem_file, 0);
 				
 				$app->services->restartServiceDelayed('pure-ftpd', 'restart');
 				$app->log("Pure-FTPd SNI PEM created and service restart queued for $domain", LOGLEVEL_DEBUG);

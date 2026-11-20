@@ -229,7 +229,7 @@ class backup
         //* Fix web root permissions (rsync may change them based on temp directory)
         $app->system->chmod($web_root, 0755);
         $app->system->chown($web_root, 'root');
-        $app->system->chgrp($web_root, 'root');
+        $app->system->chgrp($web_root, 0);
 
         //* Required directories with their ownership and permissions
         //* Format: 'dirname' => array('owner', 'group', 'perms')
@@ -2545,7 +2545,7 @@ class backup
 
             if ($success) {
                 $backup_username = ($global_config['backups_include_into_web_quota'] == 'y') ? $web_user : 'root';
-                $backup_group = ($global_config['backups_include_into_web_quota'] == 'y') ? $web_group : 'root';
+                $backup_group = ($global_config['backups_include_into_web_quota'] == 'y') ? $web_group : 0;
 
                 //Insert web backup record in database
                 $archive_size = self::getReposArchiveSize($backup_mode, $backup_repos_path, $web_backup_archive, $repos_password);
@@ -2566,7 +2566,7 @@ class backup
             if (self::runWebCompression($backup_format_web, $backup_excludes, $backup_mode, $web_path, $web_backup_dir, $web_backup_file, $web_user, $web_group, $http_server_user, $backup_tmp, $password)) {
                 if (is_file($full_filename)) {
                     $backup_username = ($global_config['backups_include_into_web_quota'] == 'y') ? $web_user : 'root';
-                    $backup_group = ($global_config['backups_include_into_web_quota'] == 'y') ? $web_group : 'root';
+                    $backup_group = ($global_config['backups_include_into_web_quota'] == 'y') ? $web_group : 0;
                     chown($full_filename, $backup_username);
                     chgrp($full_filename, $backup_group);
                     chmod($full_filename, 0750);
@@ -2764,7 +2764,7 @@ class backup
         chmod($web_backup_dir, 0750);
 
         $backup_username = 'root';
-        $backup_group = 'root';
+        $backup_group = 0;
 
         //* root stays the owner when the website user or group does not exist on this server
         if ($global_config['backups_include_into_web_quota'] == 'y') {
