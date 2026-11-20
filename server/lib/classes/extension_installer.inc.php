@@ -205,7 +205,7 @@ class extension_installer {
 						if (substr($target, 0, 9) == 'interface') {
 							exec('chown -h ispconfig:ispconfig '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						} else {
-							exec('chown -h root:root '.escapeshellarg($this->ispconfig_dir.'/'.$target));
+							exec('chown -h root:0 '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						}
 						exec('chmod 640 '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 					}
@@ -221,7 +221,7 @@ class extension_installer {
 						if (substr($target, 0, 9) == 'interface') {
 							exec('chown -R ispconfig:ispconfig '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						} else {
-							exec('chown -R root:root '.escapeshellarg($this->ispconfig_dir.'/'.$target));
+							exec('chown -R root:0 '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						}
 					}
 				}
@@ -236,7 +236,7 @@ class extension_installer {
 						if (substr($target, 0, 9) == 'interface') {
 							exec('chown -h ispconfig:ispconfig '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						} else {
-							exec('chown root:root '.escapeshellarg($this->ispconfig_dir.'/'.$target));
+							exec('chown root:0 '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						}
 						// chmod follows the symlink; directories must keep the x bit to stay traversable
 						if(is_file($source)) {
@@ -254,7 +254,7 @@ class extension_installer {
 						if (substr($target, 0, 9) == 'interface') {
 							exec('chown ispconfig:ispconfig '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						} else {
-							exec('chown root:root '.escapeshellarg($this->ispconfig_dir.'/'.$target));
+							exec('chown root:0 '.escapeshellarg($this->ispconfig_dir.'/'.$target));
 						}
 						// directories need the x bit to be traversable
 						exec('chmod 750 '.escapeshellarg($this->ispconfig_dir.'/'.$target));

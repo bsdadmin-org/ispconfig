@@ -23,9 +23,9 @@ class upd_0108 extends installer_patch_update {
 			$home_dir = $rec['document_root'].'/home';
 			if(is_dir($home_dir) && !is_link($home_dir) && (fileowner($home_dir) != 0 || filegroup($home_dir) != 0 || (fileperms($home_dir) & 07777) != 0755)) {
 				chown($home_dir, 'root');
-				chgrp($home_dir, 'root');
+				chgrp($home_dir, 0);
 				chmod($home_dir, 0755);
-				ilog('Set the owner of '.$home_dir.' to root:root and the permissions to 0755');
+				ilog('Set the owner of '.$home_dir.' to root:0 and the permissions to 0755');
 			}
 		}
 

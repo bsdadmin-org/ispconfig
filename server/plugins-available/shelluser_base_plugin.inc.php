@@ -138,7 +138,7 @@ class shelluser_base_plugin {
 
 				// Change ownership of home base dir to root user
 				$app->system->chown($data['new']['dir'].'/home','root');
-				$app->system->chgrp($data['new']['dir'].'/home','root');
+				$app->system->chgrp($data['new']['dir'].'/home', 0);
 				$app->system->chmod($data['new']['dir'].'/home',0755);
 
 				if(!is_dir($homedir)){
@@ -166,7 +166,7 @@ class shelluser_base_plugin {
 				$this->_set_account_expiry($data['new']);
 
 				$app->system->chown($data['new']['dir'], 'root', false);
-				$app->system->chgrp($data['new']['dir'], 'root', false);
+				$app->system->chgrp($data['new']['dir'], 0, false);
 
 				// call the ssh-rsa update function, the jailkit plugin writes the keys of a jailkit user into the jail
 				$app->uses("getconf");
@@ -324,7 +324,7 @@ fi
 							if(!is_dir($data['new']['dir'].'/home')){
 								$app->file->mkdirs($data['new']['dir'].'/home', '0755');
 								$app->system->chown($data['new']['dir'].'/home','root');
-								$app->system->chgrp($data['new']['dir'].'/home','root');
+								$app->system->chgrp($data['new']['dir'].'/home', 0);
 							}
 							$app->file->mkdirs($homedir, '0750');
 							$app->system->chown($homedir,$data['new']['puser']);

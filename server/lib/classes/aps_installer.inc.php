@@ -439,7 +439,7 @@ class ApsInstaller extends ApsBase
 
 				//* Chown stats directory back
 				if(is_dir($this->local_installpath.'stats')) {
-					$app->system->exec_safe('chown -R root:root ?', $this->local_installpath.'stats');
+					$app->system->exec_safe('chown -R root:0 ?', $this->local_installpath.'stats');
 				}
 			}
 		}
@@ -582,7 +582,7 @@ class ApsInstaller extends ApsBase
 
 				//* Chown stats directory back
 				if(is_dir($this->local_installpath.'stats')) {
-					$app->system->exec_safe('chown -R root:root ?', $this->local_installpath.'stats');
+					$app->system->exec_safe('chown -R root:0 ?', $this->local_installpath.'stats');
 				}
 
 				$app->dbmaster->query('UPDATE aps_instances SET instance_status = ? WHERE id = ?', INSTANCE_SUCCESS, $task['instance_id']);

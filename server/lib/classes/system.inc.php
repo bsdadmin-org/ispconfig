@@ -2795,7 +2795,7 @@ class system{
 
 		// Change ownership of the chroot directory to root
 		$this->chown($home_dir, 'root');
-		$this->chgrp($home_dir, 'root');
+		$this->chgrp($home_dir, 0);
 
 		$program_args = '';
 		foreach ($options as $opt) {
@@ -3003,7 +3003,7 @@ class system{
 
 		// Change ownership of the chroot directory to root
 		$this->chown($home_dir, 'root');
-		$this->chgrp($home_dir, 'root');
+		$this->chgrp($home_dir, 0);
 
 		$multiple_links = array();
 		foreach ($jailkit_directories as $dir) {

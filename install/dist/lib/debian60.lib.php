@@ -228,7 +228,7 @@ class installer extends installer_base {
 
 		chmod($config_dir.'/'.$configfile, 0600);
 		chown($config_dir.'/'.$configfile, 'root');
-		chgrp($config_dir.'/'.$configfile, 'root');
+		chgrp($config_dir.'/'.$configfile, 0);
 
 		// Dovecot shall ignore mounts in website directory
 		if(is_installed('doveadm')) exec("doveadm mount add '/var/www/*' ignore > /dev/null 2> /dev/null");
