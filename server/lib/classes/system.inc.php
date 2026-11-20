@@ -834,7 +834,7 @@ class system{
 				$app->log("Action aborted, invalid run-as-user: $run_as_user", LOGLEVEL_WARN);
 				return false;
 			}
-			$this->exec_safe($this->get_sudo_command('chmod ' . sprintf('%04o', $mode) . ' -- ' . escapeshellarg($file), $run_as_user) . ' >/dev/null 2>&1');
+			$this->exec_safe($this->get_sudo_command('chmod -- ' . sprintf('%04o', $mode) . ' ' . escapeshellarg($file), $run_as_user) . ' >/dev/null 2>&1');
 			$success = ($this->last_exec_retcode() == 0);
 		} else {
 			$success = @chmod($file, $mode);
