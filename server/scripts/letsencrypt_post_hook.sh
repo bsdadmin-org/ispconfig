@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Short-Description: LETSENCRYPT POST HOOK SCRIPT
 # Description:  To force close http port 80 if it is by default closed, to be used by letsencrypt client standlone command

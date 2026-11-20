@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Adding a new translation string to the files for all languages.
 # If you already added the string to your current language, be sure to deduplicate.

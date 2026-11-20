@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Short-Description: LETSENCRYPT PRE HOOK SCRIPT
 # Description:  To force open http port 80 to be used by letsencrypt client standlone command

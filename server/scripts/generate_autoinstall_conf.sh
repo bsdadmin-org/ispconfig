@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #
 # ISPConfig Autoinstall Configuration Generator
 # This script generates an autoinstall.conf.php file for unattended updates
