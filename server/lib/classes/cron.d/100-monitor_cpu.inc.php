@@ -87,6 +87,14 @@ class cronjob_monitor_cpu extends cronjob {
 
 			/* the cpu has no state. It is, what it is */
 			$state = 'no_state';
+		} elseif ($app->system->is_freebsd()) {
+			/* FreeBSD has no /proc/cpuinfo, the kernel reports the CPU through sysctl */
+			$values = $app->system->sysctl_values(array('hw.model', 'hw.ncpu', 'hw.clockrate', 'hw.machine_arch'));
+			$keys = array('hw.model' => 'model name', 'hw.ncpu' => 'cpu cores', 'hw.clockrate' => 'cpu MHz', 'hw.machine_arch' => 'architecture');
+			foreach ($keys as $name => $key) {
+				if (isset($values[$name])) $data[$key] = trim($values[$name]);
+			}
+			$state = 'no_state';
 		} else {
 			/*
 			 * It is not Linux, so there is no data and no state

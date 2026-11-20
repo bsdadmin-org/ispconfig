@@ -583,6 +583,8 @@ class monitor_tools {
 			$dist = 'suse';
 		} elseif (@is_file('/etc/gentoo-release')) {
 			$dist = 'gentoo';
+		} elseif (PHP_OS_FAMILY == 'BSD' && php_uname('s') == 'FreeBSD') {
+			$dist = 'freebsd';
 		}
 
 		switch ($log) {
@@ -594,6 +596,8 @@ class monitor_tools {
 			} elseif ($dist == 'suse') {
 				$logfile = '/var/log/mail.info';
 			} elseif ($dist == 'gentoo') {
+				$logfile = '/var/log/maillog';
+			} elseif ($dist == 'freebsd') {
 				$logfile = '/var/log/maillog';
 			}
 			break;
@@ -607,6 +611,9 @@ class monitor_tools {
 				$logfile = '/var/log/mail.warn';
 			} elseif ($dist == 'gentoo') {
 				$logfile = '/var/log/maillog';
+			} elseif ($dist == 'freebsd') {
+				//* maillog has all priorities
+				$logfile = '/var/log/maillog';
 			}
 			break;
 		case 'log_mail_err':
@@ -619,6 +626,9 @@ class monitor_tools {
 				$logfile = '/var/log/mail.err';
 			} elseif ($dist == 'gentoo') {
 				$logfile = '/var/log/maillog';
+			} elseif ($dist == 'freebsd') {
+				//* maillog has all priorities
+				$logfile = '/var/log/maillog';
 			}
 			break;
 		case 'log_messages':
@@ -629,6 +639,8 @@ class monitor_tools {
 			} elseif ($dist == 'suse') {
 				$logfile = '/var/log/messages';
 			} elseif ($dist == 'gentoo') {
+				$logfile = '/var/log/messages';
+			} elseif ($dist == 'freebsd') {
 				$logfile = '/var/log/messages';
 			}
 			break;
@@ -641,6 +653,8 @@ class monitor_tools {
 				$logfile = $conf['ispconfig_log_dir'] . '/cron.log';
 			} elseif ($dist == 'gentoo') {
 				$logfile = '/var/log/cron';
+			} elseif ($dist == 'freebsd') {
+				$logfile = $conf['ispconfig_log_dir'] . '/cron.log';
 			}
 			break;
 		case 'log_letsencrypt':
@@ -680,6 +694,8 @@ class monitor_tools {
 				$logfile = '/var/log/freshclam.log';
 			} elseif ($dist == 'gentoo') {
 				$logfile = '/var/log/clamav/freshclam.log';
+			} elseif ($dist == 'freebsd') {
+				$logfile = '/var/log/clamav/freshclam.log';
 			}
 			break;
 		case 'log_clamav':
@@ -691,6 +707,8 @@ class monitor_tools {
 				$logfile = '/var/log/clamd.log';
 			} elseif ($dist == 'gentoo') {
 				$logfile = '/var/log/clamav/clamd.log';
+			} elseif ($dist == 'freebsd') {
+				$logfile = '/var/log/clamav/clamd.log';
 			}
 			break;
 		case 'log_fail2ban':
@@ -701,6 +719,8 @@ class monitor_tools {
 			} elseif ($dist == 'suse') {
 				$logfile = '/var/log/fail2ban.log';
 			} elseif ($dist == 'gentoo') {
+				$logfile = '/var/log/fail2ban.log';
+			} elseif ($dist == 'freebsd') {
 				$logfile = '/var/log/fail2ban.log';
 			}
 			break;
@@ -716,6 +736,8 @@ class monitor_tools {
 				$logfile = $conf['ispconfig_log_dir'] . '/ispconfig.log';
 			} elseif ($dist == 'gentoo') {
 				$logfile = $conf['ispconfig_log_dir'] . '/ispconfig.log';
+			} elseif ($dist == 'freebsd') {
+				$logfile = $conf['ispconfig_log_dir'] . '/ispconfig.log';
 			}
 			break;
 		default:
@@ -723,7 +745,8 @@ class monitor_tools {
 			break;
 		}
 
-		if ($logfile != '' && isset($journal_fallback[$log]) && !file_exists($logfile)) {
+		//* FreeBSD has no systemd journal
+		if ($logfile != '' && $dist != 'freebsd' && isset($journal_fallback[$log]) && !file_exists($logfile)) {
 			$logfile = '';
 			$journalmatch = $journal_fallback[$log];
 		}
