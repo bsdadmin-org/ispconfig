@@ -42,8 +42,19 @@ class monitor_tools {
 	$distid = '';
 	$distbaseid = '';
 
+	//** FreeBSD
+	if(PHP_OS_FAMILY == 'BSD' && php_uname('s') == 'FreeBSD') {
+		// Userland version (e.g. 15.1-RELEASE-p7), may differ from the kernel version
+		$out = array();
+		if(is_executable('/bin/freebsd-version')) exec('/bin/freebsd-version -u 2>/dev/null', $out);
+		$distver = (isset($out[0]) && $out[0] != '') ? trim($out[0]) : php_uname('r');
+		$distname = 'FreeBSD';
+		$distid = 'freebsd';
+		$distbaseid = 'freebsd';
+		$distconfid = 'freebsd15';
+
 	//** Debian or Ubuntu
-	if(file_exists('/etc/debian_version')) {
+	} elseif(file_exists('/etc/debian_version')) {
 
 		// Check if this is Ubuntu and not Debian
 		if (strstr(trim(file_get_contents('/etc/issue')), 'Ubuntu') || (is_file('/etc/os-release') && stristr(file_get_contents('/etc/os-release'), 'Ubuntu'))) {
