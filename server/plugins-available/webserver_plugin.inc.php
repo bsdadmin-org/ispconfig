@@ -237,8 +237,12 @@ class webserver_plugin {
 			$app->system->exec_safe('grep ^opcache.validate_root ?', $php_ini);
 			if($app->system->last_exec_retcode() != 0) {
 				$app->log('verify_php_ini(): php.ini '.$php_ini.' is missing validate_root', LOGLEVEL_DEBUG);
-				$sed_script='s/; *opcache\.validate_root *= *.+$/opcache.validate_root = 1/g';
-				$app->system->exec_safe('sed -E -i ? ?', $sed_script, $php_ini);
+				//* the same edit as sed -E -i 's/; *opcache\.validate_root *= *.+$/opcache.validate_root = 1/g' (sed -i is not portable)
+				$content = file_get_contents($php_ini);
+				if($content !== false) {
+					$new_content = preg_replace('/; *opcache\.validate_root *= *.+$/m', 'opcache.validate_root = 1', $content);
+					if($new_content !== null && $new_content !== $content) file_put_contents($php_ini, $new_content);
+				}
 			}
 		}
 	}
