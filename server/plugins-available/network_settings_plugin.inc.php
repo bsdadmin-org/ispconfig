@@ -237,6 +237,10 @@ class network_settings_plugin {
 				$app->log('Changed Network settings', LOGLEVEL_DEBUG);
 				exec($conf['init_scripts'] . '/' . 'net.eth0 restart');
 			}
+			elseif ($app->system->is_freebsd())
+			{
+				$this->configure_freebsd_network($server_config);
+			}
 			else {
 				$app->log('Network configuration not available for this Linux distribution.', LOGLEVEL_DEBUG);
 			}
@@ -273,6 +277,13 @@ class network_settings_plugin {
 					$app->log('Changed /etc/mailname to '.$new_hostname, LOGLEVEL_DEBUG);
 				}
 
+				//* FreeBSD keeps the host name in rc.conf
+				if($app->system->is_freebsd()) {
+					$app->system->exec_safe('sysrc ? 2>&1', 'hostname='.$new_hostname);
+					$app->system->exec_safe('hostname ? 2>&1', $new_hostname);
+					$app->log('Changed hostname in rc.conf to '.$new_hostname, LOGLEVEL_DEBUG);
+				}
+
 				$postconf_commands = array(
 					'myhostname = '.$new_hostname,
 					'mydestination = '.$new_hostname.', localhost, localhost.localdomain'
@@ -292,13 +303,90 @@ class network_settings_plugin {
 				$app->system->file_put_contents('/etc/hosts',$hosts);
 
 				exec($app->system->getinitcommand('postfix', 'restart').' 2>&1');
-				exec($app->system->getinitcommand('networking', 'restart').' 2>&1');
+				//* FreeBSD has no networking service, the host name is already set
+				if(!$app->system->is_freebsd()) exec($app->system->getinitcommand('networking', 'restart').' 2>&1');
 
 			}
 
 		}
 
 
+	}
+
+	/*
+	 * FreeBSD: the main IPv4 address, netmask and gateway of the interface with the
+	 * default route go into rc.conf (ifconfig_<if>, defaultrouter), each additional
+	 * IPv4 address of the server becomes an alias ifconfig_<if>_alias<n> (inet <ip>/32).
+	 * Aliases are added and removed on the running interface. A changed main address
+	 * restarts the interface (service netif / routing), like networking force-reload.
+	 */
+	private function configure_freebsd_network($server_config) {
+		global $app, $conf;
+
+		$if = $app->system->get_default_interface();
+		if(empty($if) || !preg_match('/^[a-z0-9_.]+$/i', $if)) {
+			$app->log('Network configuration skipped: no interface with a default route found.', LOGLEVEL_WARN);
+			return;
+		}
+		if(!filter_var($server_config['ip_address'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+			|| !filter_var($server_config['netmask'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+			|| !filter_var($server_config['gateway'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+			$app->log('Network configuration skipped: invalid IP address, netmask or gateway in the server settings.', LOGLEVEL_WARN);
+			return;
+		}
+
+		//* main address and default route
+		$main = 'inet '.$server_config['ip_address'].' netmask '.$server_config['netmask'];
+		$app->system->exec_safe('sysrc -n ? 2>/dev/null', 'ifconfig_'.$if);
+		$old_main = trim(implode('', (array)$app->system->last_exec_out()));
+		$app->system->exec_safe('sysrc -n defaultrouter 2>/dev/null');
+		$old_gateway = trim(implode('', (array)$app->system->last_exec_out()));
+		$restart = ($old_main != $main || $old_gateway != $server_config['gateway']);
+		$app->system->exec_safe('sysrc ? ? 2>&1', 'ifconfig_'.$if.'='.$main, 'defaultrouter='.$server_config['gateway']);
+
+		//* the aliases ISPConfig wrote before
+		$old_aliases = array();
+		$app->system->exec_safe('sysrc -a 2>/dev/null');
+		foreach((array)$app->system->last_exec_out() as $line) {
+			if(preg_match('/^(ifconfig_'.preg_quote($if, '/').'_alias\d+): inet ([0-9.]+)\/32$/', trim($line), $matches)) {
+				$old_aliases[$matches[1]] = $matches[2];
+			}
+		}
+
+		//* the additional IPv4 addresses of this server
+		$new_aliases = array();
+		$records = $app->db->queryAllRecords("SELECT ip_address FROM server_ip WHERE server_id = ? ORDER BY server_ip_id ASC", $conf['server_id']);
+		if(is_array($records)) {
+			foreach($records as $rec) {
+				if($rec['ip_address'] != $server_config['ip_address'] && filter_var($rec['ip_address'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+					$new_aliases[] = $rec['ip_address'];
+				}
+			}
+		}
+		$new_aliases = array_values(array_unique($new_aliases));
+
+		//* rewrite the alias variables: remove the old ones, number the new ones from 0
+		foreach(array_keys($old_aliases) as $name) {
+			$app->system->exec_safe('sysrc -x ? 2>&1', $name);
+		}
+		foreach($new_aliases as $n => $ip) {
+			$app->system->exec_safe('sysrc ? 2>&1', 'ifconfig_'.$if.'_alias'.$n.'=inet '.$ip.'/32');
+		}
+
+		if($restart) {
+			$app->log('Changed network settings of '.$if.', restarting the interface', LOGLEVEL_DEBUG);
+			$app->system->exec_safe('service netif restart ? 2>&1', $if);
+			$app->system->exec_safe('service routing restart 2>&1');
+		} else {
+			//* apply the alias changes to the running interface
+			foreach(array_diff($old_aliases, $new_aliases) as $ip) {
+				$app->system->exec_safe('ifconfig ? inet ? -alias 2>&1', $if, $ip);
+			}
+			foreach(array_diff($new_aliases, $old_aliases) as $ip) {
+				$app->system->exec_safe('ifconfig ? inet ? alias 2>&1', $if, $ip.'/32');
+			}
+			$app->log('Changed network aliases of '.$if, LOGLEVEL_DEBUG);
+		}
 	}
 
 	function network($ip, $netmask){
