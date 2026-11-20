@@ -284,6 +284,30 @@ class installer extends installer_base
 			}
 			if($changed) ilog('Updated '.$nginx_conf_file);
 		}
+
+		$this->configure_fcgiwrap();
+	}
+
+	/*
+	 * CGI scripts of the websites run through fcgiwrap. The port runs it as nobody
+	 * with a socket nginx can't write to; run it as the nginx user (like www-data
+	 * on Debian) on the socket of the ISPConfig config.
+	 */
+	private function configure_fcgiwrap() {
+		global $conf;
+
+		if(!is_file('/usr/local/sbin/fcgiwrap') || $conf['nginx']['cgi_socket'] == '') return;
+
+		$this->exec_safe('sysrc ? ? ? ? ? ? 2>&1',
+			'fcgiwrap_socket=unix:'.$conf['nginx']['cgi_socket'],
+			'fcgiwrap_user='.$conf['nginx']['user'],
+			'fcgiwrap_group='.$conf['nginx']['group'],
+			'fcgiwrap_socket_owner='.$conf['nginx']['user'],
+			'fcgiwrap_socket_group='.$conf['nginx']['group'],
+			'fcgiwrap_socket_mode=0770');
+		$this->enable_service('fcgiwrap');
+		$this->exec_safe('service fcgiwrap restart 2>&1');
+		ilog('Configured fcgiwrap for '.$conf['nginx']['user'].' on '.$conf['nginx']['cgi_socket']);
 	}
 
 }
