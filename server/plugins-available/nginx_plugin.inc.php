@@ -1245,6 +1245,8 @@ class nginx_plugin {
 		$tpl->setVar('php_fpm_chroot_web_folder', sprintf('/%s', trim($web_folder, '/')));
 		$fpm_socket = $socket_dir.$pool_name.'.sock';
 		$tpl->setVar('fpm_socket', $fpm_socket);
+		//* fcgiwrap socket for the cgi-bin location, the server setting (Debian: /var/run/fcgiwrap.socket)
+		$tpl->setVar('nginx_cgi_socket', (isset($web_config['nginx_cgi_socket']) && $web_config['nginx_cgi_socket'] != '') ? $web_config['nginx_cgi_socket'] : '/var/run/fcgiwrap.socket');
 		$tpl->setVar('rnd_php_dummy_file', '/'.md5(uniqid(microtime(), 1)).'.htm');
 		$vhost_data['fpm_port'] = (int)$web_config['php_fpm_start_port'] + (int)$data['new']['domain_id'] - 1;
 
