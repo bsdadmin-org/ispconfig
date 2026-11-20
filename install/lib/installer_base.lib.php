@@ -4770,9 +4770,14 @@ class installer_base extends stdClass {
 
 		// Backup config file before writing new contents and stat file
 		if ( is_file($tConf) ) {
-			$stat = exec('stat -c \'%a %U %G\' '.escapeshellarg($tConf), $output, $res);
-			if ($res == 0) { // stat successfull
-				list($access, $user, $group) = explode(" ", $stat);
+			//* mode (like stat -c %a), owner and group names; stat -c is GNU only
+			$stat = @stat($tConf);
+			if ($stat !== false) {
+				$access = sprintf('%o', $stat['mode'] & 07777);
+				$pw = posix_getpwuid($stat['uid']);
+				$gr = posix_getgrgid($stat['gid']);
+				$user = ($pw !== false) ? $pw['name'] : '';
+				$group = ($gr !== false) ? $gr['name'] : '';
 			}
 
 			if ( copy($tConf, $tConf.'~') ) {
