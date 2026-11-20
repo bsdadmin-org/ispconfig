@@ -2344,6 +2344,16 @@ class system{
 	}
 
 	function is_mounted($mountpoint){
+		if($this->is_freebsd()) {
+			//* mount(8) prints "<dev> on <dir> (<type>, ...)" here; mount -p prints fstab lines: <dev> <dir> <type> <options> 0 0
+			$this->exec_safe('mount -p 2>/dev/null');
+			$mountpoint = rtrim($mountpoint, '/');
+			foreach((array)$this->last_exec_out() as $line) {
+				$parts = preg_split('/\s+/', trim($line));
+				if(isset($parts[1]) && rtrim($parts[1], '/') === $mountpoint) return true;
+			}
+			return false;
+		}
 		//$cmd = 'df 2>/dev/null | grep " '.$mountpoint.'$"';
 		$cmd = 'mount 2>/dev/null | grep ?';
 		$this->exec_safe($cmd, ' on '. $mountpoint . ' type ');
