@@ -2270,6 +2270,23 @@ class system{
 			return false;
 		}
 
+		//* FreeBSD: rc.d scripts are run through service(8)
+		if(PHP_OS_FAMILY == 'BSD') {
+			//* rc.subr has no force-reload, it is only used for web servers, which support reload
+			if($action == 'force-reload') $action = 'reload';
+
+			//* Test if the service exists and is enabled in rc.conf
+			if($check_service) {
+				$this->exec_safe('service ? enabled 2>&1', $servicename);
+				if($this->last_exec_retcode() != 0) {
+					$app->log('Service '.$servicename.' not found or not enabled in rc.conf.',LOGLEVEL_DEBUG);
+					return false;
+				}
+			}
+
+			return 'service '.escapeshellarg($servicename).' '.$action;
+		}
+
 		//* systemd (now default in all supported OS)
 		if(is_executable('/bin/systemd') || is_executable('/usr/bin/systemctl')){
 			$app->log('Trying to use Systemd to restart service',LOGLEVEL_DEBUG);
