@@ -1580,11 +1580,9 @@ class installer_base extends stdClass {
 		wf($full_file_name, $content);
 
 		//* Creating virtual mail user and group
-		$command = 'groupadd -g '.$cf['vmail_groupid'].' '.$cf['vmail_groupname'];
-		if(!is_group($cf['vmail_groupname'])) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+		$this->add_group($cf['vmail_groupname'], $cf['vmail_groupid']);
 
-		$command = 'useradd -g '.$cf['vmail_groupname'].' -u '.$cf['vmail_userid'].' '.$cf['vmail_username'].' -d '.$cf['vmail_mailbox_base'].' -m';
-		if(!is_user($cf['vmail_username'])) caselog("$command > /dev/null 2>&1", __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+		$this->add_user($cf['vmail_username'], $cf['vmail_groupname'], $cf['vmail_mailbox_base'], $cf['vmail_userid'], true);
 
 		//* These postconf commands will be executed on installation and update
 		$server_ini_rec = $this->db->queryOneRecord("SELECT config FROM ?? WHERE server_id = ?", $conf["mysql"]["database"] . '.server', $conf['server_id']);
@@ -3019,8 +3017,7 @@ class installer_base extends stdClass {
 		if(file_exists('/etc/awstats/awstats.conf.local')) replaceLine('/etc/awstats/awstats.conf.local', 'LogFormat=4', 'LogFormat=1', 0, 1);
 
 		//* add a sshusers group
-		$command = 'groupadd sshusers';
-		if(!is_group('sshusers')) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+		$this->add_group('sshusers');
 
 	}
 
@@ -3050,8 +3047,7 @@ class installer_base extends stdClass {
 		if(file_exists('/etc/awstats/awstats.conf.local')) replaceLine('/etc/awstats/awstats.conf.local', 'LogFormat=4', 'LogFormat=1', 0, 1);
 
 		//* add a sshusers group
-		$command = 'groupadd sshusers';
-		if(!is_group('sshusers')) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+		$this->add_group('sshusers');
 
 		// add anonymized log option to nginxx.conf file
 		$nginx_conf_file = $conf['nginx']['config_dir'].'/nginx.conf';
@@ -3220,16 +3216,9 @@ class installer_base extends stdClass {
 			$apps_vhost_group = escapeshellcmd($conf['web']['apps_vhost_group']);
 			$install_dir = escapeshellcmd($conf['web']['website_basedir'].'/apps');
 
-			$command = 'groupadd '.$apps_vhost_user;
-			if(!is_group($apps_vhost_group)) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-
-			$command = 'useradd -g '.$apps_vhost_group.' -d '.$install_dir.' '.$apps_vhost_group;
-			if(!is_user($apps_vhost_user)) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-
-
-			//$command = 'adduser '.$conf['apache']['user'].' '.$apps_vhost_group;
-			$command = 'usermod -a -G '.$apps_vhost_group.' '.$conf['apache']['user'];
-			caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+			$this->add_group($apps_vhost_group);
+			$this->add_user($apps_vhost_user, $apps_vhost_group, $install_dir);
+			$this->add_user_to_group($conf['apache']['user'], $apps_vhost_group);
 
 			if(!@is_dir($install_dir)){
 				mkdir($install_dir, 0755, true);
@@ -3317,16 +3306,9 @@ class installer_base extends stdClass {
 				$conf['web']['apps_vhost_port'] = get_apps_vhost_port_number();
 			}
 
-			$command = 'groupadd '.$apps_vhost_user;
-			if(!is_group($apps_vhost_group)) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-
-			$command = 'useradd -g '.$apps_vhost_group.' -d '.$install_dir.' '.$apps_vhost_group;
-			if(!is_user($apps_vhost_user)) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-
-
-			//$command = 'adduser '.$conf['nginx']['user'].' '.$apps_vhost_group;
-			$command = 'usermod -a -G '.$apps_vhost_group.' '.$conf['nginx']['user'];
-			caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+			$this->add_group($apps_vhost_group);
+			$this->add_user($apps_vhost_user, $apps_vhost_group, $install_dir);
+			$this->add_user_to_group($conf['nginx']['user'], $apps_vhost_group);
 
 			if(!@is_dir($install_dir)){
 				mkdir($install_dir, 0755, true);
@@ -4031,11 +4013,9 @@ class installer_base extends stdClass {
 		}
 
 		//* Create a ISPConfig user and group
-		$command = 'groupadd ispconfig';
-		if(!is_group('ispconfig')) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+		$this->add_group('ispconfig');
 
-		$command = 'useradd -g ispconfig -d '.$install_dir.' ispconfig';
-		if(!is_user('ispconfig')) caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
+		$this->add_user('ispconfig', 'ispconfig', $install_dir);
 
 		//* copy the ISPConfig interface part
 		$command = 'cp -rf ../interface '.$install_dir;
@@ -4319,32 +4299,12 @@ class installer_base extends stdClass {
 		// and must be fixed as this will allow the apache user to read the ispconfig files.
 		// Later this must run as own apache server or via suexec!
 		if($conf['apache']['installed'] == true){
-			$ispc_groupinfo = posix_getgrnam('ispconfig');
-			if(!in_array($conf['apache']['user'],$ispc_groupinfo['members'])) {
-				$command = 'adduser '.$conf['apache']['user'].' ispconfig';
-				caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-			}
-			if(is_group('ispapps')){
-				$ispapps_groupinfo = posix_getgrnam('ispapps');
-				if(!in_array($conf['apache']['user'],$ispapps_groupinfo['members'])) {
-					$command = 'adduser '.$conf['apache']['user'].' ispapps';
-					caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-				}
-			}
+			$this->add_user_to_group($conf['apache']['user'], 'ispconfig');
+			if(is_group('ispapps')) $this->add_user_to_group($conf['apache']['user'], 'ispapps');
 		}
 		if($conf['nginx']['installed'] == true){
-			$ispc_groupinfo = posix_getgrnam('ispconfig');
-			if(!in_array($conf['nginx']['user'],$ispc_groupinfo['members'])) {
-				$command = 'adduser '.$conf['nginx']['user'].' ispconfig';
-				caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-			}
-			if(is_group('ispapps')){
-				$ispapps_groupinfo = posix_getgrnam('ispapps');
-				if(!in_array($conf['nginx']['user'],$ispapps_groupinfo['members'])) {
-					$command = 'adduser '.$conf['nginx']['user'].' ispapps';
-					caselog($command.' > /dev/null 2>&1', __FILE__, __LINE__, "EXECUTED: $command", "Failed to execute the command $command");
-				}
-			}
+			$this->add_user_to_group($conf['nginx']['user'], 'ispconfig');
+			if(is_group('ispapps')) $this->add_user_to_group($conf['nginx']['user'], 'ispapps');
 		}
 
 		//* Make the shell scripts executable
@@ -4748,6 +4708,67 @@ class installer_base extends stdClass {
 		ilog('exec_safe cmd: ' . $cmd . ' - return code: ' . $this->_last_exec_retcode);
 
 		return $ret;
+	}
+
+	/*
+	 * User and group helpers. Linux uses the shadow-utils commands (groupadd,
+	 * useradd, usermod), FreeBSD uses pw(8). Nothing is done if the user or
+	 * group exists already. Each returns true on success.
+	 */
+	public function add_group($group, $gid = null) {
+		if(is_group($group)) return true;
+		if(PHP_OS_FAMILY == 'BSD') {
+			if($gid === null) $this->exec_safe('pw groupadd -n ? 2>&1', $group);
+			else $this->exec_safe('pw groupadd -n ? -g ? 2>&1', $group, $gid);
+		} else {
+			if($gid === null) $this->exec_safe('groupadd ? 2>&1', $group);
+			else $this->exec_safe('groupadd -g ? ? 2>&1', $gid, $group);
+		}
+		return $this->log_exec_result('add group ' . $group);
+	}
+
+	public function add_user($user, $group, $home, $uid = null, $create_home = false) {
+		if(is_user($user)) return true;
+		if(PHP_OS_FAMILY == 'BSD') {
+			// System accounts: no login shell, password disabled (pw default)
+			$cmd = 'pw useradd -n ? -g ? -d ? -s /usr/sbin/nologin';
+			$args = array($user, $group, $home);
+		} else {
+			$cmd = 'useradd -g ? -d ?';
+			$args = array($group, $home);
+		}
+		if($uid !== null) {
+			$cmd .= ' -u ?';
+			$args[] = $uid;
+		}
+		if($create_home) $cmd .= ' -m';
+		if(PHP_OS_FAMILY != 'BSD') {
+			$cmd .= ' ?';
+			$args[] = $user;
+		}
+		call_user_func_array(array($this, 'exec_safe'), array_merge(array($cmd . ' 2>&1'), $args));
+		return $this->log_exec_result('add user ' . $user);
+	}
+
+	public function add_user_to_group($user, $group) {
+		$groupinfo = posix_getgrnam($group);
+		if(is_array($groupinfo) && in_array($user, $groupinfo['members'])) return true;
+		if(PHP_OS_FAMILY == 'BSD') {
+			$this->exec_safe('pw groupmod ? -m ? 2>&1', $group, $user);
+		} else {
+			$this->exec_safe('usermod -a -G ? ? 2>&1', $group, $user);
+		}
+		return $this->log_exec_result('add user ' . $user . ' to group ' . $group);
+	}
+
+	//* Log the result of the last exec_safe() call to the install log
+	private function log_exec_result($what) {
+		if($this->last_exec_retcode() == 0) {
+			ilog('EXECUTED: ' . $what);
+			return true;
+		}
+		ilog('WARNING: could not ' . $what . ': ' . implode(' ', (array)$this->last_exec_out()));
+		return false;
 	}
 
 	public function getinitcommand($servicename, $action, $init_script_directory = ''){
