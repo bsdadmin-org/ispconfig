@@ -306,7 +306,7 @@ server {
             include fastcgi_params;
             root <tmpl_var name='document_root'>;
             gzip off;
-            fastcgi_pass  unix:/var/run/fcgiwrap.socket;
+            fastcgi_pass  unix:<tmpl_var name='nginx_cgi_socket'>;
             fastcgi_index index.cgi;
 <tmpl_if name='php_fpm_chroot' op='==' value='y'>
             fastcgi_param DOCUMENT_ROOT <tmpl_var name='php_fpm_chroot_web_folder'>;
