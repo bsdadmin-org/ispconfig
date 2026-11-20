@@ -118,13 +118,13 @@ class cron_plugin {
 
 		$groupname = $parent_domain["system_group"];
 		if($parent_domain["system_group"] != '' && !$app->system->is_group($parent_domain["system_group"])) {
-			$app->system->exec_safe("groupadd ?", $groupname);
+			$app->system->group_add($groupname);
 			$app->log("Adding the group: $groupname", LOGLEVEL_DEBUG);
 		}
 
 		$username = $parent_domain["system_user"];
 		if($parent_domain["system_user"] != '' && !$app->system->is_user($parent_domain["system_user"])) {
-			$app->system->exec_safe("useradd -M -d ? -g ? ? -s /bin/false", $parent_domain["document_root"], $groupname, $username);
+			$app->system->user_add($username, $groupname, $parent_domain["document_root"]);
 			$app->log("Adding the user: $username", LOGLEVEL_DEBUG);
 		}
 
@@ -144,7 +144,8 @@ class cron_plugin {
             $file_system = $df_output[0];
             $primitive_root = $df_output[1];
 
-            if ( in_array($file_system , array('ext2','ext3','ext4'),true) ) {
+            //* FreeBSD: ZFS user quota (set_user_quota() handles it)
+            if ( in_array($file_system , array('ext2','ext3','ext4'),true) || ($file_system == 'zfs' && $app->system->is_freebsd()) ) {
               $app->system->set_user_quota($username, $blocks_soft, $blocks_hard);
             } elseif ($file_system == 'xfs') {
 
@@ -289,9 +290,9 @@ class cron_plugin {
 					$web_root .= '/web';
 
 					if(empty($this->parent_domain['php_cli_binary'])) {
-						// PHP cli binary not set or default was selected, fallback to "/usr/bin/php"
-						$web_php_cli = '/usr/bin/php';
-						$app->log("PHP CLI binary not set for the website\'s selected PHP version or Default was selected. Fall back to \"/usr/bin/php\" for cronjob id " . $job['id'], LOGLEVEL_DEBUG);
+						// PHP cli binary not set or default was selected, fallback to "/usr/bin/php" (FreeBSD: /usr/local/bin/php)
+						$web_php_cli = $app->system->is_freebsd() ? '/usr/local/bin/php' : '/usr/bin/php';
+						$app->log("PHP CLI binary not set for the website\'s selected PHP version or Default was selected. Fall back to \"" . $web_php_cli . "\" for cronjob id " . $job['id'], LOGLEVEL_DEBUG);
 						if($job['type'] == 'chrooted') {
 							if(!file_exists($this->parent_domain['document_root'] . $web_php_cli)) {
 								// /usr/bin/php is not present in the jail. Check if any other PHP binary
