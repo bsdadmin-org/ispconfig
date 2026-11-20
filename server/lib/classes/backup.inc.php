@@ -156,8 +156,7 @@ class backup
         }
 
         //* Check if log directory is a mountpoint
-        exec('mountpoint -q ' . escapeshellarg($log_dir), $output, $retval);
-        if ($retval !== 0) {
+        if (!$app->system->is_mountpoint($log_dir)) {
             return true;  //* Not a mountpoint
         }
 
@@ -184,14 +183,13 @@ class backup
         }
 
         //* Check if already mounted
-        exec('mountpoint -q ' . escapeshellarg($log_dir), $output, $retval);
-        if ($retval === 0) {
+        if ($app->system->is_mountpoint($log_dir)) {
             return true;  //* Already mounted
         }
 
         $app->log('Remounting log directory ' . $log_dir . ' after restore', LOGLEVEL_DEBUG);
-        $app->system->exec_safe('mount --bind ? ?', $log_source, $log_dir);
-        return ($app->system->last_exec_retcode() === 0);
+        //* bind mount on Linux, nullfs on FreeBSD
+        return $app->system->bind_mount($log_source, $log_dir);
     }
 
     /**
