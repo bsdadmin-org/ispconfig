@@ -4792,6 +4792,24 @@ class installer_base extends stdClass {
 
 	public function getinitcommand($servicename, $action, $init_script_directory = ''){
 		global $conf;
+		// FreeBSD: rc.d scripts are run through service(8). Packages do not start
+		// their services, and rc.subr cannot reload a stopped service, so the
+		// installer restarts instead of reloading (restart also starts it).
+		// The installer enables the services at the end (configured_init_scripts()):
+		// before that, "service x restart" only warns that x_enable is not set and
+		// leaves the service stopped, so the one* variants are used.
+		if(PHP_OS_FAMILY == 'BSD') {
+			if($action == 'reload' || $action == 'force-reload') $action = 'restart';
+			// A restart starts a stopped service: rc.subr's restart runs the stop command
+			// first, which complains about a service that isn't running yet ("postfix/postlog:
+			// fatal: the Postfix mail system is not running", "nginx not running?").
+			if($action == 'restart') {
+				$service = escapeshellarg($servicename);
+				return '{ if service '.$service.' onestatus >/dev/null 2>&1; then service '.$service.' onerestart; else service '.$service.' onestart; fi; }';
+			}
+			if(in_array($action, array('start', 'stop', 'status'))) $action = 'one'.$action;
+			return 'service '.escapeshellarg($servicename).' '.escapeshellarg($action);
+		}
 		// upstart
 		if(is_executable('/sbin/initctl')){
 			exec('/sbin/initctl version 2>/dev/null | /bin/grep -q upstart', $retval['output'], $retval['retval']);
@@ -4805,6 +4823,29 @@ class installer_base extends stdClass {
 		if($init_script_directory == '') $init_script_directory = $conf['init_scripts'];
 		if(substr($init_script_directory, -1) === '/') $init_script_directory = substr($init_script_directory, 0, -1);
 		return $init_script_directory.'/'.$servicename.' '.$action;
+	}
+
+	//* Init scripts of the services this installation configured
+	public function configured_init_scripts() {
+		global $conf;
+		$units = array();
+		foreach(array('mysql', 'postfix', 'saslauthd', 'amavis', 'rspamd', 'dovecot', 'mailman', 'apache', 'nginx', 'pureftpd', 'mydns', 'powerdns', 'bind', 'ufw', 'xmpp') as $service) {
+			if(!empty($conf[$service]['installed']) && !empty($conf[$service]['init_script'])) $units[] = $conf[$service]['init_script'];
+		}
+		if(!empty($conf['clamav']['installed']) && !empty($conf['amavis']['installed']) && !empty($conf['clamav']['init_script'])) $units[] = $conf['clamav']['init_script'];
+		if((!empty($conf['apache']['installed']) || !empty($conf['nginx']['installed'])) && !empty($conf['nginx']['php_fpm_init_script'])) $units[] = $conf['nginx']['php_fpm_init_script'];
+		return $units;
+	}
+
+	/*
+	 * Enable a service at boot. FreeBSD only: "service <name> enable" sets the
+	 * rc.conf variable of the script (e.g. mysql_enable for mysql-server).
+	 * On Linux the distribution packages handle this, nothing is changed.
+	 */
+	public function enable_service($servicename) {
+		if(PHP_OS_FAMILY != 'BSD') return true;
+		$this->exec_safe('service ? enable 2>&1', $servicename);
+		return $this->last_exec_retcode() == 0;
 	}
 
 	/**
