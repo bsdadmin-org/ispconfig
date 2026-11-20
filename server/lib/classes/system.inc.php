@@ -2407,9 +2407,10 @@ class system{
 
 	/*
 	 * Adds a user without creating the home directory. $uid null: the next free uid,
-	 * $shell null: nologin_shell(), '': the system default shell, $groups: supplementary groups.
+	 * $shell null: nologin_shell(), '': the system default shell, $groups: supplementary groups,
+	 * $non_unique: the uid may belong to another user too (shell users share the website uid).
 	 */
-	public function user_add($user, $group, $home, $uid = null, $shell = null, $groups = array()) {
+	public function user_add($user, $group, $home, $uid = null, $shell = null, $groups = array(), $non_unique = false) {
 		if($shell === null) $shell = $this->nologin_shell();
 		$groups = implode(',', (array)$groups);
 		if($this->is_freebsd()) {
@@ -2419,6 +2420,7 @@ class system{
 				$cmd .= ' -u ?';
 				$args[] = $uid;
 			}
+			if($non_unique) $cmd .= ' -o';
 			if($groups != '') {
 				$cmd .= ' -G ?';
 				$args[] = $groups;
@@ -2430,6 +2432,7 @@ class system{
 		} else {
 			$cmd = 'useradd -M -d ? -g ?';
 			$args = array($home, $group);
+			if($non_unique) $cmd .= ' -o';
 			if($uid !== null && $uid !== '') {
 				$cmd .= ' --uid ?';
 				$args[] = $uid;
@@ -2449,9 +2452,60 @@ class system{
 		return $this->last_exec_retcode() == 0;
 	}
 
-	//* Ends the processes of the user and deletes the user (the home directory stays)
-	public function user_del($user) {
-		$this->exec_safe($this->is_freebsd() ? 'pkill -U ? ; pw userdel ?' : 'killall -u ? ; userdel ?', $user, $user);
+	//* Ends the processes of the user and deletes the user (the home directory stays); $force: userdel -f on Linux
+	public function user_del($user, $force = false) {
+		if($this->is_freebsd()) {
+			$this->exec_safe('pkill -U ? ; pw userdel ?', $user, $user);
+		} elseif($force) {
+			$this->exec_safe('killall -u ? ; userdel -f ? > /dev/null 2>&1', $user, $user);
+		} else {
+			$this->exec_safe('killall -u ? ; userdel ?', $user, $user);
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* Sets the encrypted password of a user (chpasswd -e on Linux, pw usermod -H 0 on FreeBSD), passed on stdin
+	public function set_password_hash($user, $hash) {
+		global $app;
+		$retval = null;
+		$stderr = '';
+		if($this->is_freebsd()) {
+			$cmd = $this->fill_placeholders(array('pw usermod ? -H 0', $user));
+			if($cmd !== false) $this->pipe_exec($cmd, $hash."\n", $retval, $stderr);
+		} else {
+			$this->pipe_exec('chpasswd -e ' . escapeshellarg($user), $user . ':' . $hash, $retval, $stderr);
+		}
+		if($retval !== 0) {
+			$app->log('Setting the password of user '.$user.' failed with code '.$retval.': '.trim((string)$stderr), LOGLEVEL_WARN);
+			return false;
+		}
+		return true;
+	}
+
+	//* An expired account can't log in, not even with a key; $expired false: no expiry date
+	public function set_account_expiry($user, $expired) {
+		if($this->is_freebsd()) {
+			//* pw -e takes the epoch: 0 is no expiry, 1 is long expired
+			$this->exec_safe('pw usermod ? -e ? 2>/dev/null', $user, $expired ? '1' : '0');
+		} else {
+			$this->exec_safe('usermod -e ? -- ? 2>/dev/null', $expired ? '1' : '', $user);
+		}
+		return $this->last_exec_retcode() == 0;
+	}
+
+	//* Locks the password and gives the user no login shell
+	public function user_disable_login($user) {
+		if($this->is_freebsd()) {
+			$this->exec_safe('pw usermod ? -s ? 2>/dev/null', $user, $this->nologin_shell());
+			if($this->last_exec_retcode() != 0) return false;
+			//* pw lock fails on an account that is already locked
+			$this->exec_safe('pw usershow ? 2>/dev/null', $user);
+			$entry = explode(':', (string)implode('', (array)$this->last_exec_out()));
+			if(isset($entry[1]) && substr($entry[1], 0, 8) == '*LOCKED*') return true;
+			$this->exec_safe('pw lock ? 2>/dev/null', $user);
+		} else {
+			$this->exec_safe('usermod -s /bin/false -L ? 2>/dev/null', $user);
+		}
 		return $this->last_exec_retcode() == 0;
 	}
 
