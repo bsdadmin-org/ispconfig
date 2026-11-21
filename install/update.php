@@ -84,9 +84,11 @@ require_once 'lib/update.lib.php';
 require_once 'lib/installer_base.lib.php';
 
 //** Allow only one update run at a time, the lock is released when this process ends
-$update_lock = @fopen('/run/lock/ispconfig-update.lock', 'ce');
+//** /run/lock where it exists (Linux), /var/run otherwise (FreeBSD)
+$update_lock_file = (is_dir('/run/lock') ? '/run/lock' : '/var/run').'/ispconfig-update.lock';
+$update_lock = @fopen($update_lock_file, 'ce');
 if($update_lock && !flock($update_lock, LOCK_EX | LOCK_NB)) {
-	die('Another ISPConfig update is running on this server (PID '.trim((string)@file_get_contents('/run/lock/ispconfig-update.lock')).').'."\n");
+	die('Another ISPConfig update is running on this server (PID '.trim((string)@file_get_contents($update_lock_file)).').'."\n");
 }
 if($update_lock) {
 	ftruncate($update_lock, 0);
