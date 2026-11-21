@@ -460,11 +460,15 @@ if($conf['mysql']['master_slave_setup'] == 'y') {
 }
 
 //** Is the ISPConfg Panel installed on this host? This might partially override user's preferences later.
+//* After a switch between Apache and nginx only the other web server has the panel vhost, it is written for the new one
+$panel_vhost_found = is_file($conf['apache']['vhost_conf_dir'].'/ispconfig.vhost') || is_file($conf['nginx']['vhost_conf_dir'].'/ispconfig.vhost');
+$panel_webserver = ($conf['apache']['installed'] == true) ? 'apache' : (($conf['nginx']['installed'] == true) ? 'nginx' : '');
+$panel_vhost_switched = $panel_webserver != '' && $panel_vhost_found && !is_file($conf[$panel_webserver]['vhost_conf_dir'].'/ispconfig.vhost');
 if($conf['apache']['installed'] == true){
-	if(!is_file($conf['apache']['vhost_conf_dir'].'/ispconfig.vhost')) $inst->install_ispconfig_interface = false;
+	if(!$panel_vhost_found) $inst->install_ispconfig_interface = false;
 }
 elseif($conf['nginx']['installed'] == true){
-	if(!is_file($conf['nginx']['vhost_conf_dir'].'/ispconfig.vhost')) $inst->install_ispconfig_interface = false;
+	if(!$panel_vhost_found) $inst->install_ispconfig_interface = false;
 }
 else {
 	// If neither webserver is installed then this can't be the server that hosts the ispconfig interface.
@@ -688,6 +692,13 @@ $inst->update_acme();
 
 $inst->install_ispconfig();
 $inst->disable_unused_remote_api();
+
+//* After a web server switch the new web server has no enabled panel vhost yet, enable it like a new installation does
+if($panel_vhost_switched && $inst->install_ispconfig_interface == true) {
+	$panel_vhost = $conf[$panel_webserver]['vhost_conf_dir'].'/ispconfig.vhost';
+	$panel_vhost_link = $conf[$panel_webserver]['vhost_conf_enabled_dir'].'/000-ispconfig.vhost';
+	if(is_file($panel_vhost) && !is_link($panel_vhost_link)) symlink($panel_vhost, $panel_vhost_link);
+}
 
 if($conf['services']['db']) {
 	$inst->migrate_db_grant_names();
