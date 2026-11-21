@@ -92,6 +92,31 @@ class installer extends installer_base
 	public function configure_dist() {
 		$this->add_group('ispcsftp');
 		$this->configure_sshd_sftp();
+		$this->configure_acme_cron();
+	}
+
+	/*
+	 * The acme.sh package does not add the renewal cron job that the get.acme.sh
+	 * installer adds on Linux. ISPConfig issues the certificates with the acme.sh
+	 * in PATH and its default home /root/.acme.sh; renew them the same way.
+	 */
+	private function configure_acme_cron() {
+		$this->exec_safe('which acme.sh 2>/dev/null');
+		$out = $this->last_exec_out();
+		$acme = isset($out[0]) ? trim($out[0]) : '';
+		if($acme == '' || !is_executable($acme)) return;
+
+		$this->exec_safe('crontab -l 2>/dev/null');
+		$lines = (array)$this->last_exec_out();
+		foreach($lines as $line) {
+			if(strpos($line, 'acme.sh') !== false && strpos($line, '--cron') !== false) return;
+		}
+		$lines[] = mt_rand(0, 59).' 0,6,12,18 * * * '.$acme.' --cron --home /root/.acme.sh > /dev/null';
+		$tmp = tempnam(sys_get_temp_dir(), 'ispconfig-crontab');
+		file_put_contents($tmp, implode("\n", $lines)."\n");
+		$this->exec_safe('crontab ? 2>&1', $tmp);
+		unlink($tmp);
+		ilog('Added the acme.sh renewal cron job for '.$acme);
 	}
 
 	private function configure_sshd_sftp() {
