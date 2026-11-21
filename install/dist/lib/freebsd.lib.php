@@ -98,6 +98,29 @@ class installer extends installer_base
 		$this->configure_sshd_sftp();
 		$this->configure_acme_cron();
 		$this->configure_jails();
+		$this->check_pf_hooks();
+	}
+
+	public function find_installed_apps() {
+		global $conf;
+		parent::find_installed_apps();
+		//* pf is in the base system, the firewall rules go to a pf anchor
+		if(is_installed('pfctl')) $conf['pf']['installed'] = true;
+	}
+
+	/*
+	 * The firewall of System > Firewall writes its rules to the pf anchor ispconfig/firewall
+	 * (firewall_plugin). pf itself and an existing pf.conf are the admin's: check_pf_hooks()
+	 * prints the lines the pf.conf needs (or writes a default pf.conf and enables pf when there is none).
+	 */
+	public function configure_pf_firewall() {
+		//* without a pf.conf, configure_dist() writes the default one and enables pf
+		if(!file_exists('/etc/pf.conf') && !is_link('/etc/pf.conf')) return;
+		$this->exec_safe('sysrc -n pf_enable 2>/dev/null');
+		$out = (array)$this->last_exec_out();
+		if(!isset($out[0]) || strtoupper(trim($out[0])) != 'YES') {
+			swriteln('NOTE: pf is not enabled (pf_enable in /etc/rc.conf), the ISPConfig firewall rules have no effect without it.');
+		}
 	}
 
 	/*
@@ -122,6 +145,102 @@ class installer extends installer_base
 				swriteln('WARNING: the jail template could not be built, see '.$conf['ispconfig_log_dir'].'/install.log. Jailed shell users and cron jobs need it: php '.$script.' build');
 			}
 		}
+	}
+
+	/*
+	 * An existing pf.conf of the admin is not changed, only checked for the lines that hook
+	 * in the anchor of the ISPConfig firewall. Without a pf.conf the installer writes a
+	 * default one (default_pf_conf()), enables pf in rc.conf and starts it. The anchor files the pf.conf loads are created
+	 * empty when missing, a missing file would stop pf from loading the pf.conf.
+	 */
+	private function check_pf_hooks() {
+		global $conf;
+
+		//* the anchor and file of the firewall as in system::pf_firewall_anchor()
+		$hooks = array(
+			'anchor "ispconfig/*"',
+			'load anchor "ispconfig/firewall" from "/var/db/ispconfig/pf-firewall.conf"'
+		);
+		foreach($hooks as $hook) {
+			if(preg_match('/^load anchor "[^"]+" from "([^"]+)"$/', $hook, $m) && !is_file($m[1])) {
+				if(!is_dir(dirname($m[1]))) mkdir(dirname($m[1]), 0755, true);
+				wf($m[1], "# Written by ISPConfig\n");
+				chmod($m[1], 0600);
+			}
+		}
+		if(!file_exists('/etc/pf.conf') && !is_link('/etc/pf.conf')) {
+			$content = $this->default_pf_conf($hooks);
+			wf('/etc/pf.conf.ispconfig-new', $content);
+			$this->exec_safe('pfctl -nf ? 2>&1', '/etc/pf.conf.ispconfig-new');
+			if($this->last_exec_retcode() == 0) {
+				rename('/etc/pf.conf.ispconfig-new', '/etc/pf.conf');
+				chmod('/etc/pf.conf', 0600);
+				ilog('Wrote the default /etc/pf.conf');
+				//* the pf.conf is ours, so pf is enabled and started with it (an admin's pf.conf is never loaded)
+				$this->exec_safe('sysrc pf_enable=YES 2>&1');
+				$this->exec_safe('service pf start 2>&1');
+				$started = ($this->last_exec_retcode() == 0);
+				ilog('pf '.($started ? 'started' : 'failed to start').': '.implode(' ', (array)$this->last_exec_out()));
+				swriteln('Wrote /etc/pf.conf (there was none) and '.($started ? 'started pf' : 'enabled pf (it did not start, see install.log)').': incoming connections are blocked');
+				swriteln('except SSH and the panel until you add a firewall record (System > Firewall); outgoing connections pass.');
+			} else {
+				ilog('The default pf.conf was refused by pfctl: '.implode(' ', (array)$this->last_exec_out()));
+				@unlink('/etc/pf.conf.ispconfig-new');
+			}
+		}
+		$pf_conf = @file_get_contents('/etc/pf.conf');
+		$missing = array();
+		foreach($hooks as $hook) {
+			if($hook != '' && ($pf_conf === false || strpos($pf_conf, $hook) === false)) $missing[] = $hook;
+		}
+		if(!empty($missing)) {
+			swriteln('NOTE: for the ISPConfig firewall, /etc/pf.conf needs these lines');
+			swriteln('(anchor at the end of the filter rules, then the load anchor line):');
+			foreach($missing as $hook) swriteln('    '.$hook);
+			ilog('pf.conf is missing the ISPConfig hooks: '.implode(' | ', $missing));
+		}
+	}
+
+	/*
+	 * The pf.conf the installer writes when there is none: block in all as the first filter
+	 * rule, IPv6 neighbor discovery, and SSH and the panel port so that enabling pf doesn't
+	 * lock the admin out before a firewall record exists. Then the anchor of the ISPConfig
+	 * firewall: with a firewall record its rules decide (the last matching rule wins), also
+	 * for SSH and the panel. Outgoing connections with state come last, so no earlier rule
+	 * blocks them (the replies come back in).
+	 */
+	private function default_pf_conf($hooks) {
+		global $conf;
+		$ports = array();
+		$this->exec_safe('/usr/sbin/sshd -T 2>/dev/null');
+		foreach((array)$this->last_exec_out() as $line) {
+			if(preg_match('/^port (\d+)$/', trim($line), $m)) $ports[] = intval($m[1]);
+		}
+		if(empty($ports)) $ports[] = 22;
+		$panel = !empty($conf['nginx']['vhost_port']) ? $conf['nginx']['vhost_port'] : (!empty($conf['apache']['vhost_port']) ? $conf['apache']['vhost_port'] : 8080);
+		if(intval($panel) > 0) $ports[] = intval($panel);
+		$ports = array_unique($ports);
+		return "# /etc/pf.conf, written by the ISPConfig installer (there was none).\n"
+			."# The ISPConfig firewall (System > Firewall) writes its rules to the anchor\n"
+			."# ispconfig/firewall: incoming connections only to the listed ports.\n"
+			."# Check changes with: pfctl -nf /etc/pf.conf\n"
+			."# pf is enabled in /etc/rc.conf (pf_enable=YES); reload: service pf reload\n"
+			."\n"
+			."set skip on lo0\n"
+			."\n"
+			."# incoming: blocked unless a later rule passes it (the last matching rule wins)\n"
+			."block in all\n"
+			."\n"
+			."# IPv6 needs neighbor discovery and router advertisements\n"
+			."pass in inet6 proto icmp6 icmp6-type { neighbrsol, neighbradv, routeradv }\n"
+			."# SSH and the panel, until a firewall record exists (its rules come later and decide)\n"
+			."pass in proto tcp to port { ".implode(', ', $ports)." }\n"
+			."\n"
+			."# the ISPConfig firewall\n"
+			.implode("\n", $hooks)."\n"
+			."\n"
+			."# outgoing: with state, so the replies come back in (last: no earlier rule blocks them)\n"
+			."pass out all keep state\n";
 	}
 
 	//* directory of the sshd symlinks of the jailed shell users as in server/lib/classes/jail.inc.php (default, or conf-custom/jail.ini [jail])
@@ -211,6 +330,65 @@ class installer extends installer_base
 	 * Postfix from the package replaces the base mailer (dma): mailer.conf points the
 	 * sendmail commands to Postfix, the sendmail parts of periodic(8) are off.
 	 */
+	/*
+	 * The named.conf of the bind920 package listens on 127.0.0.1 only and has no
+	 * named.conf.local (the Debian layout bind_plugin writes to). Lets named listen
+	 * on all addresses, hides its version, denies zone transfers unless a zone allows
+	 * them (bind_plugin writes allow-transfer for the secondaries of a zone) and
+	 * includes named.conf.local. The rest of the admin's named.conf stays as it is.
+	 */
+	public function configure_bind() {
+		global $conf;
+
+		$bind_group = $conf['bind']['bind_group'];
+		$slave_dir = rtrim($conf['bind']['bind_zonefiles_dir'], '/').'/slave';
+		if(!is_dir($slave_dir)) mkdir($slave_dir, 02770, true);
+		chown($slave_dir, $conf['bind']['bind_user']);
+		chgrp($slave_dir, $bind_group);
+		chmod($slave_dir, 02770);
+
+		//* DNSSEC keys and dsset files, named only reads the signed zone files
+		$key_dir = $conf['bind']['bind_keyfiles_dir'];
+		if(!is_dir($key_dir)) mkdir($key_dir, 0750, true);
+		chown($key_dir, 'root');
+		chgrp($key_dir, $bind_group);
+		chmod($key_dir, 0750);
+
+		$local = $conf['bind']['named_conf_local_path'];
+		if(!is_file($local)) {
+			wf($local, '');
+			chmod($local, 0640);
+			chgrp($local, $bind_group);
+		}
+
+		$named_conf = $conf['bind']['named_conf_path'];
+		$content = @file_get_contents($named_conf);
+		if($content === false || !preg_match('/^options\s*\{.*?^\};/ms', $content, $m)) {
+			swriteln('WARNING: no options block in '.$named_conf.', BIND is not configured.');
+			return;
+		}
+		$options = $m[0];
+		$new_options = preg_replace('/^(\s*)listen-on\s*\{\s*127\.0\.0\.1;\s*\};/m', '$1listen-on { any; };', $options);
+		$add = '';
+		if(!preg_match('/^\s*version\s+"/m', $new_options)) $add .= "\tversion \"unknown\";\n";
+		if(!preg_match('/^\s*allow-transfer\s*\{/m', $new_options)) $add .= "\tallow-transfer { none; };\n";
+		if($add != '') $new_options = preg_replace('/^(options\s*\{[^\n]*\n)/', '${1}'.$add, $new_options, 1);
+		$new = str_replace($options, $new_options, $content);
+
+		$include = 'include "'.$local.'";';
+		if(strpos($new, $include) === false) $new = rtrim($new)."\n\n// Zones of ISPConfig\n".$include."\n";
+
+		if($new != $content) {
+			if(!is_file($named_conf.'~')) copy($named_conf, $named_conf.'~');
+			wf($named_conf, $new);
+			ilog('Configured '.$named_conf.' for ISPConfig');
+		}
+		$this->exec_safe('named-checkconf ? 2>&1', $named_conf);
+		if($this->last_exec_retcode() != 0) {
+			swriteln('WARNING: named-checkconf '.$named_conf.': '.implode(' ', (array)$this->last_exec_out()));
+		}
+	}
+
 	public function configure_postfix($options = '') {
 		parent::configure_postfix($options);
 
