@@ -197,6 +197,7 @@ $conf['bind']['bind_group'] = 'bind';
 $conf['bind']['bind_zonefiles_dir'] = '/usr/local/etc/namedb';
 $conf['bind']['named_conf_path'] = '/usr/local/etc/namedb/named.conf';
 $conf['bind']['named_conf_local_path'] = '/usr/local/etc/namedb/named.conf.local';
+$conf['bind']['bind_keyfiles_dir'] = '/usr/local/etc/namedb/keys'; // DNSSEC keys (Debian: /etc/bind)
 $conf['bind']['init_script'] = 'named';
 
 //** Jailkit (not used on FreeBSD, shell users and cron jobs run in FreeBSD jails)
