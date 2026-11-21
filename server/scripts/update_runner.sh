@@ -72,11 +72,24 @@ then
     }
 
     echo "Downloading ISPConfig update."
-    wget -q -O ISPConfig-3.tar.gz "${URL}"
+    if command -v wget >/dev/null 2>&1; then
+        wget -q -O ISPConfig-3.tar.gz "${URL}"
+    else
+        # FreeBSD base has fetch(1)
+        fetch -q -o ISPConfig-3.tar.gz "${URL}"
+    fi
     if [ -f ISPConfig-3.tar.gz ]
     then
         echo "Unpacking ISPConfig update."
         tar xzf ISPConfig-3.tar.gz --strip-components=1
+        if [ "$(uname -s)" = "FreeBSD" ] && [ ! -f install/dist/lib/freebsd.lib.php ]; then
+            echo "This ISPConfig release has no FreeBSD support. Update from a source tree with the FreeBSD patches"
+            echo "instead: cd <source>/install && php -q update.php"
+            cd /tmp
+            rm -rf "${tmpdir}"
+            cd "$CURDIR"
+            exit 1
+        fi
         cd install/
         php -q \
             -d disable_classes= \
