@@ -4163,6 +4163,10 @@ class installer_base extends stdClass {
 			}
 		}
 
+		//* Only the plugin of the configured web server: after a switch between Apache and nginx the other one goes
+		if($conf['apache']['installed'] == true && is_link($install_dir.'/server/plugins-enabled/nginx_plugin.inc.php')) unlink($install_dir.'/server/plugins-enabled/nginx_plugin.inc.php');
+		if($conf['nginx']['installed'] == true && is_link($install_dir.'/server/plugins-enabled/apache2_plugin.inc.php')) unlink($install_dir.'/server/plugins-enabled/apache2_plugin.inc.php');
+
 		$dir = $install_dir.'/server/plugins-available/';
 		if (is_dir($dir)) {
 			if ($dh = opendir($dir)) {
