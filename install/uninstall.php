@@ -34,6 +34,12 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 error_reporting(E_ALL);
 
+//* FreeBSD has its own uninstaller (other paths, php-fpm pools and the crontab of the panel)
+if(PHP_OS_FAMILY == 'BSD' && php_uname('s') == 'FreeBSD') {
+	require __DIR__.'/uninstall-freebsd.php';
+	exit;
+}
+
 require_once "/usr/local/ispconfig/server/lib/config.inc.php";
 require_once "/usr/local/ispconfig/server/lib/app.inc.php";
 require "/usr/local/ispconfig/server/lib/mysql_clientdb.conf";
