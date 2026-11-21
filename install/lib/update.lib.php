@@ -342,6 +342,7 @@ function updateDbAndIni() {
 	$tpl_ini_array['dns']['named_conf_local_path'] = $conf['bind']['named_conf_local_path'];
 	//* a dist config may have its own DNSSEC key directory
 	if(!empty($conf['bind']['bind_keyfiles_dir'])) $tpl_ini_array['dns']['bind_keyfiles_dir'] = $conf['bind']['bind_keyfiles_dir'];
+	if(!empty($conf['getmail']['config_dir'])) $tpl_ini_array['getmail']['getmail_config_dir'] = $conf['getmail']['config_dir'];
 
 	$tpl_ini_array['web']['nginx_vhost_conf_dir'] = $conf['nginx']['vhost_conf_dir'];
 	$tpl_ini_array['web']['nginx_vhost_conf_enabled_dir'] = $conf['nginx']['vhost_conf_enabled_dir'];
