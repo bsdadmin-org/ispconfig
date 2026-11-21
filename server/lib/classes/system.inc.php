@@ -2362,6 +2362,34 @@ class system{
 	}
 
 	/*
+	 * Configuration directories and accounts of the mail services. FreeBSD packages
+	 * install below /usr/local, the rspamd package runs as rspamd instead of _rspamd.
+	 */
+	public function postfix_config_dir() {
+		return $this->is_freebsd() ? '/usr/local/etc/postfix' : '/etc/postfix';
+	}
+
+	public function dovecot_config_dir() {
+		return $this->is_freebsd() ? '/usr/local/etc/dovecot' : '/etc/dovecot';
+	}
+
+	public function rspamd_config_dir() {
+		return $this->is_freebsd() ? '/usr/local/etc/rspamd' : '/etc/rspamd';
+	}
+
+	public function rspamd_group() {
+		return $this->is_freebsd() ? 'rspamd' : '_rspamd';
+	}
+
+	//* True when a dovecot helper (lmtp, managesieve, ...) is installed
+	public function dovecot_has($binary) {
+		foreach(array('/usr/lib/dovecot', '/usr/libexec/dovecot', '/usr/local/libexec/dovecot') as $dir) {
+			if(is_file($dir.'/'.$binary)) return true;
+		}
+		return false;
+	}
+
+	/*
 	 * OS abstraction for website users, groups and log mounts. The Linux branches run
 	 * the commands the web server plugins ran before; FreeBSD uses pw(8), pkill(1),
 	 * find(1) and nullfs.
