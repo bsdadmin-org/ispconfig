@@ -97,8 +97,37 @@ class installer extends installer_base
 		$this->add_group('ispcjail');
 		$this->configure_sshd_sftp();
 		$this->configure_acme_cron();
+		$this->configure_awstats();
 		$this->configure_jails();
 		$this->check_pf_hooks();
+	}
+
+	/*
+	 * The awstats package keeps its model config next to awstats.pl, with DirData="."
+	 * and DirIcons="/awstatsicons". ISPConfig includes awstats.model.conf from
+	 * awstats_conf_dir in the website configs, and the web server templates alias the
+	 * icons at /awstats-icon (Debian's DirIcons), so a copy with the data directory of
+	 * the dist config and that icon path goes there. An existing copy is kept; only the
+	 * settings that still have the package defaults are changed (also on update).
+	 */
+	private function configure_awstats() {
+		global $conf;
+
+		$model = dirname($conf['awstats']['pl']).'/awstats.model.conf';
+		if(!is_file($conf['awstats']['pl']) || !is_file($model)) return;
+
+		if(!is_dir($conf['awstats']['data_dir'])) mkdir($conf['awstats']['data_dir'], 0755, true);
+		if(!is_dir($conf['awstats']['conf_dir'])) mkdir($conf['awstats']['conf_dir'], 0755, true);
+		$target = $conf['awstats']['conf_dir'].'/awstats.model.conf';
+		$content = is_file($target) ? rf($target) : rf($model);
+		$new = preg_replace(
+			array('/^DirData=("\.?"|\.)?[ \t]*$/m', '/^DirIcons="\/awstatsicons"[ \t]*$/m'),
+			array('DirData="'.$conf['awstats']['data_dir'].'"', 'DirIcons="/awstats-icon"'),
+			$content);
+		if(is_file($target) && $new == $content) return;
+		wf($target, $new);
+		chmod($target, 0644);
+		ilog('Wrote '.$target);
 	}
 
 	public function find_installed_apps() {
@@ -458,6 +487,10 @@ class installer extends installer_base
 
 		$this->exec_safe('sysrc sendmail_enable=NONE 2>&1');
 		$this->exec_safe('sysrc -f /etc/periodic.conf daily_clean_hoststat_enable=NO daily_status_mail_rejects_enable=NO daily_status_include_submit_mailq=NO daily_submit_queuerun=NO 2>&1');
+	}
+
+	//* /etc/default/spamassassin is Debian's; spamd is not used with rspamd and is enabled with sysrc if needed
+	public function configure_spamassassin() {
 	}
 
 	//* rspamd keeps its statistics and caches in redis, which the package does not enable
