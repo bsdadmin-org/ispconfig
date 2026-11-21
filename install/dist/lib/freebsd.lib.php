@@ -90,6 +90,9 @@ class installer extends installer_base
 	 * internal-sftp, starting in home/<user> like the Linux setup.
 	 */
 	public function configure_dist() {
+		//* update.php does not enable services (Linux packages are enabled on installation), e.g. after a web server switch
+		foreach($this->configured_init_scripts() as $unit) $this->enable_service($unit);
+
 		$this->add_group('ispcsftp');
 		$this->configure_sshd_sftp();
 		$this->configure_acme_cron();
