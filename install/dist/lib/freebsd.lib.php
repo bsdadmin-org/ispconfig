@@ -208,6 +208,90 @@ class installer extends installer_base
 	}
 
 	/*
+	 * Postfix from the package replaces the base mailer (dma): mailer.conf points the
+	 * sendmail commands to Postfix, the sendmail parts of periodic(8) are off.
+	 */
+	public function configure_postfix($options = '') {
+		parent::configure_postfix($options);
+
+		/*
+		 * The templates enable SASL for the smtp client (relay hosts with a login). The
+		 * binary postfix packages of FreeBSD (postfix-mysql, ...) have Dovecot SASL for the
+		 * server only, no client implementation (postconf -A is empty); with
+		 * smtp_sasl_auth_enable = yes the smtp client then exits at startup ("unsupported
+		 * SASL client implementation: cyrus") and no mail leaves the server. Without a
+		 * client implementation it is turned off; a Postfix built with SASL (Cyrus) keeps it.
+		 */
+		$this->exec_safe('postconf -A 2>/dev/null');
+		$client_sasl = array_filter(array_map('trim', (array)$this->last_exec_out()));
+		if(empty($client_sasl)) {
+			$this->exec_safe('postconf -e smtp_sasl_auth_enable=no 2>&1');
+			ilog('postfix has no SASL client implementation: smtp_sasl_auth_enable = no');
+			swriteln('NOTE: Postfix has no SASL client support (binary package), so relay hosts that need a login are not available.');
+			swriteln('      Build postfix with the SASL option (Cyrus) for them, see the FreeBSD guide.');
+		}
+
+		$mailer_conf = '/etc/mail/mailer.conf';
+		$content = "# Written by the ISPConfig installer: Postfix\n";
+		foreach(array('sendmail', 'send-mail', 'mailq', 'newaliases', 'hoststat', 'purgestat') as $command) {
+			$content .= str_pad($command, 16).'/usr/local/sbin/sendmail'."\n";
+		}
+		if(is_file($mailer_conf) && file_get_contents($mailer_conf) != $content) {
+			if(!is_file($mailer_conf.'~')) copy($mailer_conf, $mailer_conf.'~');
+			wf($mailer_conf, $content);
+			ilog('Pointed '.$mailer_conf.' to Postfix');
+		}
+
+		/*
+		 * Mail clients submit on 587 (STARTTLS required) and 465 (implicit TLS), only with SMTP AUTH.
+		 * The restrictions of main.cf stay in force; existing service entries are left as they are.
+		 */
+		$submission = array(
+			'submission' => array('smtpd_tls_security_level=encrypt'),
+			'submissions' => array('smtpd_tls_wrappermode=yes')
+		);
+		foreach($submission as $service => $tls) {
+			if($this->get_postfix_service($service, 'inet')) continue;
+			$this->exec_safe('postconf -M ? 2>&1', $service.'/inet='.$service.' inet n - n - - smtpd');
+			$params = array_merge(array('syslog_name=postfix/'.$service), $tls, array(
+				'smtpd_sasl_auth_enable=yes',
+				'smtpd_client_restrictions=permit_sasl_authenticated,reject',
+				'milter_macro_daemon_name=ORIGINATING'
+			));
+			foreach($params as $param) {
+				$this->exec_safe('postconf -P ? 2>&1', $service.'/inet/'.$param);
+			}
+			ilog('Enabled the postfix service '.$service);
+		}
+
+		/*
+		 * Mail clients log in on 587/465 only. main.cf enables SMTP AUTH for every smtpd,
+		 * so port 25 offered it too, which draws password guessing from bots. A setting of
+		 * the admin on the smtp service is kept.
+		 */
+		if($this->get_postfix_service('submission', 'inet') || $this->get_postfix_service('submissions', 'inet')) {
+			$this->exec_safe('postconf -Ph ? 2>/dev/null', 'smtp/inet/smtpd_sasl_auth_enable');
+			$current = array_filter(array_map('trim', (array)$this->last_exec_out()));
+			if(empty($current)) {
+				$this->exec_safe('postconf -P ? 2>&1', 'smtp/inet/smtpd_sasl_auth_enable=no');
+				ilog('SMTP AUTH turned off on port 25 (smtp/inet)');
+			}
+		}
+
+		$this->exec_safe('sysrc sendmail_enable=NONE 2>&1');
+		$this->exec_safe('sysrc -f /etc/periodic.conf daily_clean_hoststat_enable=NO daily_status_mail_rejects_enable=NO daily_status_include_submit_mailq=NO daily_submit_queuerun=NO 2>&1');
+	}
+
+	//* rspamd keeps its statistics and caches in redis, which the package does not enable
+	public function configure_rspamd() {
+		parent::configure_rspamd();
+		if(is_file('/usr/local/etc/rc.d/redis')) {
+			$this->enable_service('redis');
+			$this->exec_safe('service redis status >/dev/null 2>&1 || service redis start 2>&1');
+		}
+	}
+
+	/*
 	 * The FreeBSD pure-ftpd port reads one file, /usr/local/etc/pure-ftpd.conf,
 	 * instead of Debian's conf/ directory with one file per option.
 	 */
