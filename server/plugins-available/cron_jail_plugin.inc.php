@@ -34,10 +34,11 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  * (server/lib/classes/jail.inc.php), the counterpart of cron_jailkit_plugin.
  * cron_plugin writes them into the host's cron.d with chroot(8) (jail::cron_command()).
  *
- * The plugin also takes care of the environment when the website changes: it is loaded
- * before cron_plugin and the web server plugins (plugins are loaded by name), so
- * the environment exists before the cron file is written and is unmounted
- * before a website is deleted or its document root is moved.
+ * The plugin also takes care of the environment when the website changes. It is loaded
+ * before cron_plugin (plugins are loaded by name), so the environment exists before the
+ * cron file is written. Its website handlers are registered first, before those
+ * of the web server plugins (apache2_plugin loads earlier by name): the environment is
+ * unmounted before a website is deleted or its document root is moved.
  */
 
 class cron_jail_plugin {
@@ -57,8 +58,8 @@ class cron_jail_plugin {
 		$app->plugins->registerEvent('cron_insert', $this->plugin_name, 'cron');
 		$app->plugins->registerEvent('cron_update', $this->plugin_name, 'cron');
 		$app->plugins->registerEvent('cron_delete', $this->plugin_name, 'cron_delete');
-		$app->plugins->registerEvent('web_domain_update', $this->plugin_name, 'web_domain_update');
-		$app->plugins->registerEvent('web_domain_delete', $this->plugin_name, 'web_domain_delete');
+		$app->plugins->registerEvent('web_domain_update', $this->plugin_name, 'web_domain_update', true);
+		$app->plugins->registerEvent('web_domain_delete', $this->plugin_name, 'web_domain_delete', true);
 	}
 
 	//* insert and update of a cron job
