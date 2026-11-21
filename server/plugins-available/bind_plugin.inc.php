@@ -89,8 +89,8 @@ class bind_plugin {
 		$domain = substr($data['new']['origin'], 0, strlen($data['new']['origin'])-1);
 		if (!file_exists($dns_config['bind_zonefiles_dir'].'/'.$dns_config['bind_zonefiles_masterprefix'].str_replace('/', '_', $domain))) return false;
 
-		//* Check Entropy
-		if (file_get_contents('/proc/sys/kernel/random/entropy_avail') < 200) {
+		//* Check Entropy (Linux only: other kernels have no entropy counter, their random device does not run low)
+		if (is_readable('/proc/sys/kernel/random/entropy_avail') && file_get_contents('/proc/sys/kernel/random/entropy_avail') < 200) {
 			$app->log('DNSSEC ERROR: We are low on entropy. Not generating new Keys for '.$domain.'. Please consider installing package haveged.', LOGLEVEL_WARN);
 			echo "DNSSEC ERROR: We are low on entropy. Not generating new Keys for $domain. Please consider installing package haveged.\n";
 			return false;
@@ -207,8 +207,8 @@ class bind_plugin {
 		$domain = substr($data['new']['origin'], 0, strlen($data['new']['origin'])-1);
 		if (!file_exists($dns_config['bind_zonefiles_dir'].'/'.$filespre.str_replace('/', '_', $domain))) return false;
 
-		//* Check for available entropy
-		if (file_get_contents('/proc/sys/kernel/random/entropy_avail') < 200) {
+		//* Check for available entropy (Linux only)
+		if (is_readable('/proc/sys/kernel/random/entropy_avail') && file_get_contents('/proc/sys/kernel/random/entropy_avail') < 200) {
 			$app->log('DNSSEC ERROR: We are low on entropy. This could cause server script to fail. Please consider installing package haveged.', LOGLEVEL_ERROR);
 			echo "DNSSEC ERROR: We are low on entropy. This could cause server script to fail. Please consider installing package haveged.\n";
 			return false;
