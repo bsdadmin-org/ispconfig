@@ -95,15 +95,19 @@ class plugins {
 
 
 	/*
-	 This function is called by the plugin to register for an event
+	 This function is called by the plugin to register for an event.
+	 The functions of an event run in the order the plugins are loaded (by name);
+	 $first = true puts the function before the ones registered so far.
 	*/
 
-	function registerEvent($event_name, $plugin_name, $function_name) {
+	function registerEvent($event_name, $plugin_name, $function_name, $first = false) {
 		global $app;
 		if(!isset($this->available_events[$event_name])) {
 			$app->log("Unable to register function '$function_name' from plugin '$plugin_name' for event '$event_name'", LOGLEVEL_DEBUG);
 		} else {
-			$this->subscribed_events[$event_name][] = array('plugin' => $plugin_name, 'function' => $function_name);
+			if(!isset($this->subscribed_events[$event_name])) $this->subscribed_events[$event_name] = array();
+			if($first) array_unshift($this->subscribed_events[$event_name], array('plugin' => $plugin_name, 'function' => $function_name));
+			else $this->subscribed_events[$event_name][] = array('plugin' => $plugin_name, 'function' => $function_name);
 			if($this->debug)  $app->log("Registered function '$function_name' from plugin '$plugin_name' for event '$event_name'.", LOGLEVEL_DEBUG);
 		}
 	}
