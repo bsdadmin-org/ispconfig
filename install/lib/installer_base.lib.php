@@ -515,7 +515,7 @@ class installer_base extends stdClass {
 		$tpl_ini_array['fastcgi']['fastcgi_bin'] = $conf['fastcgi']['fastcgi_bin'];
 		$tpl_ini_array['server']['hostname'] = $conf['hostname'];
 		$tpl_ini_array['server']['ip_address'] = @gethostbyname($conf['hostname']);
-		$tpl_ini_array['server']['firewall'] = (@$conf['ufw']['installed'] == true)?'ufw':'bastille';
+		$tpl_ini_array['server']['firewall'] = (@$conf['pf']['installed'] == true) ? 'pf' : ((@$conf['ufw']['installed'] == true)?'ufw':'bastille');
 		$tpl_ini_array['web']['website_basedir'] = $conf['web']['website_basedir'];
 		$tpl_ini_array['web']['website_path'] = $conf['web']['website_path'];
 		$tpl_ini_array['web']['website_symlinks'] = $conf['web']['website_symlinks'];
@@ -538,6 +538,8 @@ class installer_base extends stdClass {
 		$tpl_ini_array['dns']['bind_zonefiles_dir'] = $conf['bind']['bind_zonefiles_dir'];
 		$tpl_ini_array['dns']['named_conf_path'] = $conf['bind']['named_conf_path'];
 		$tpl_ini_array['dns']['named_conf_local_path'] = $conf['bind']['named_conf_local_path'];
+		//* a dist config may have its own DNSSEC key directory
+		if(!empty($conf['bind']['bind_keyfiles_dir'])) $tpl_ini_array['dns']['bind_keyfiles_dir'] = $conf['bind']['bind_keyfiles_dir'];
 
 		$tpl_ini_array['web']['nginx_vhost_conf_dir'] = $conf['nginx']['vhost_conf_dir'];
 		$tpl_ini_array['web']['nginx_vhost_conf_enabled_dir'] = $conf['nginx']['vhost_conf_enabled_dir'];
@@ -3138,6 +3140,10 @@ class installer_base extends stdClass {
 			exec('chmod 600 /etc/ufw/ufw.conf');
 			exec('chown root:0 /etc/ufw/ufw.conf');
 		}
+	}
+
+	//* pf firewall: only dist libs that detect pf ($conf['pf']['installed']) implement it
+	public function configure_pf_firewall() {
 	}
 
 	public function configure_bastille_firewall() {
