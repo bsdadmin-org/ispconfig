@@ -650,7 +650,7 @@ class backup
         $result = false;
 
         //* The restore leaves alone what the backups exclude: system and jail directories, /backup* and the excludes of the website
-        $rsync_excludes = "--exclude='/backup*' --exclude=/log --exclude=/ssl --exclude=/tmp --exclude=/bin --exclude=/dev --exclude=/etc --exclude=/lib --exclude=/lib32 --exclude=/lib64 --exclude=/opt --exclude=/sys --exclude=/usr --exclude=/var --exclude=/proc --exclude=/run";
+        $rsync_excludes = "--exclude='/backup*' --exclude=/log --exclude=/ssl --exclude=/tmp --exclude=/bin --exclude=/dev --exclude=/etc --exclude=/lib --exclude=/lib32 --exclude=/lib64 --exclude=/opt --exclude=/sys --exclude=/usr --exclude=/var --exclude=/proc --exclude=/run --exclude=/libexec --exclude=/sbin --exclude=/root";
         foreach (explode(',', $backup_excludes) as $exclude) {
             $exclude = trim($exclude);
             if ($exclude == '') continue;
@@ -2508,6 +2508,8 @@ class backup
         $backup_excludes = array(
             './backup*',
             './bin', './dev', './etc', './lib', './lib32', './lib64', './opt', './sys', './usr', './var', './proc', './run', './tmp',
+            //* the jail of a website on FreeBSD
+            './libexec', './sbin', './root',
         );
 
         $b_excludes = explode(',', trim($web_domain['backup_excludes']));
