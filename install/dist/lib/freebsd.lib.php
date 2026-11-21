@@ -94,8 +94,46 @@ class installer extends installer_base
 		foreach($this->configured_init_scripts() as $unit) $this->enable_service($unit);
 
 		$this->add_group('ispcsftp');
+		$this->add_group('ispcjail');
 		$this->configure_sshd_sftp();
 		$this->configure_acme_cron();
+		$this->configure_jails();
+	}
+
+	/*
+	 * Jailed shell users and cron jobs run in chroot environments of the websites
+	 * (server/lib/classes/jail.inc.php). Builds the base template of the environments
+	 * when there is none.
+	 */
+	private function configure_jails() {
+		global $conf;
+
+		if(empty($conf['services']['web'])) return;
+		$script = $conf['ispconfig_install_dir'].'/server/scripts/ispconfig_jails.php';
+		if(!is_file($script)) return;
+
+		$this->exec_safe('php -q ? status 2>&1', $script);
+		$out = (array)$this->last_exec_out();
+		if(isset($out[0]) && $out[0] == 'Template: none') {
+			swriteln('Building the base template of the chroot environments (base.txz, freebsd-update, packages), this takes a few minutes ...');
+			$this->exec_safe('php -q ? build 2>&1', $script);
+			foreach((array)$this->last_exec_out() as $line) ilog('jail base: '.$line);
+			if($this->last_exec_retcode() != 0) {
+				swriteln('WARNING: the jail template could not be built, see '.$conf['ispconfig_log_dir'].'/install.log. Jailed shell users and cron jobs need it: php '.$script.' build');
+			}
+		}
+	}
+
+	//* directory of the sshd symlinks of the jailed shell users as in server/lib/classes/jail.inc.php (default, or conf-custom/jail.ini [jail])
+	private function jail_ssh_chroot_dir() {
+		global $conf;
+		$dir = '/var/db/ispconfig/sshchroot';
+		$ini = $conf['ispconfig_install_dir'].'/server/conf-custom/jail.ini';
+		if(is_file($ini)) {
+			$custom = parse_ini_file($ini, true, INI_SCANNER_RAW);
+			if(isset($custom['jail']['ssh_chroot_dir']) && preg_match('/^\/[A-Za-z0-9._\/-]+$/', trim($custom['jail']['ssh_chroot_dir']))) $dir = rtrim(trim($custom['jail']['ssh_chroot_dir']), '/');
+		}
+		return $dir;
 	}
 
 	/*
@@ -126,6 +164,7 @@ class installer extends installer_base
 		$sshd_config = '/etc/ssh/sshd_config';
 		if(!is_file($sshd_config)) return;
 
+		$ssh_chroot_dir = $this->jail_ssh_chroot_dir();
 		$begin = '# BEGIN ISPConfig: SFTP-only website users, chrooted to their directory';
 		$end = '# END ISPConfig';
 		$block = $begin."\n"
@@ -138,6 +177,14 @@ class installer extends installer_base
 			."\tX11Forwarding no\n"
 			."\tPermitTunnel no\n"
 			."\tPermitTTY no\n"
+			."# jailed shell users: chrooted to the environment of their website (server/lib/classes/jail.inc.php)\n"
+			."Match Group ispcjail\n"
+			."\tChrootDirectory ".$ssh_chroot_dir."/%u\n"
+			."\tAuthorizedKeysFile ".$ssh_chroot_dir."/%u/home/%u/.ssh/authorized_keys\n"
+			."\tAllowTcpForwarding no\n"
+			."\tAllowAgentForwarding no\n"
+			."\tX11Forwarding no\n"
+			."\tPermitTunnel no\n"
 			.$end."\n";
 
 		$old = file_get_contents($sshd_config);
@@ -341,6 +388,12 @@ class installer extends installer_base
 		global $conf;
 
 		parent::install_ispconfig();
+
+		//* FreeBSD chroot environments instead of jailkit (the jailkit plugins don't install on FreeBSD, older links go)
+		foreach(array('shelluser_jailkit_plugin.inc.php', 'cron_jailkit_plugin.inc.php') as $plugin) {
+			$link = $conf['ispconfig_install_dir'].'/server/plugins-enabled/'.$plugin;
+			if(is_link($link)) unlink($link);
+		}
 
 		if($conf['apache']['installed'] != true || $this->install_ispconfig_interface != true) return;
 
