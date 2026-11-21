@@ -290,6 +290,143 @@ class installer extends installer_base
 		$this->configure_pureftpd_tls();
 	}
 
+	/*
+	 * Apache 2.4 from the apache24 package. There is no a2enmod: the modules ISPConfig
+	 * uses are loaded from a modules.d drop-in, the MPM is switched from prefork to
+	 * event (PHP runs in php-fpm), and httpd.conf includes sites-enabled/.
+	 */
+	public function configure_apache() {
+		global $conf;
+
+		if($conf['apache']['installed'] == false) return;
+
+		foreach(array($conf['apache']['vhost_conf_dir'], $conf['apache']['vhost_conf_enabled_dir']) as $dir) {
+			if(!is_dir($dir)) mkdir($dir, 0755, true);
+		}
+
+		//* writes ispconfig.conf, the log directory and the sshusers group
+		parent::configure_apache();
+
+		$config_dir = $conf['apache']['config_dir'];
+		$httpd_conf = $config_dir.'/httpd.conf';
+		if(!is_file($httpd_conf)) {
+			swriteln('Warning: '.$httpd_conf.' not found, Apache is not configured.');
+			return;
+		}
+		if(!is_file($httpd_conf.'~')) copy($httpd_conf, $httpd_conf.'~');
+		$content = file_get_contents($httpd_conf);
+		$old = $content;
+
+		//* event MPM instead of prefork
+		$content = preg_replace('/^(LoadModule mpm_prefork_module .*)$/m', '#$1', $content);
+		$content = preg_replace('/^#\s*(LoadModule mpm_event_module .*)$/m', '$1', $content);
+
+		//* the websites and the ISPConfig vhosts
+		$include = 'IncludeOptional '.$conf['apache']['vhost_conf_enabled_dir'].'/*';
+		if(strpos($content, $include) === false) $content = rtrim($content, "\n")."\n\n# ISPConfig\n".$include."\n";
+		if($content != $old) {
+			wf($httpd_conf, $content);
+			ilog('Updated '.$httpd_conf);
+		}
+
+		//* the modules ISPConfig uses (the Debian setup enables them with a2enmod)
+		$modules = array('rewrite', 'ssl', 'socache_shmcb', 'proxy', 'proxy_fcgi', 'proxy_http', 'actions', 'headers',
+			'include', 'dav', 'dav_fs', 'auth_digest', 'cgid', 'http2', 'expires', 'remoteip', 'version', 'logio');
+		$dropin = "# Written by the ISPConfig installer: modules for the ISPConfig vhosts\n";
+		foreach($modules as $module) {
+			if(!is_file('/usr/local/libexec/apache24/mod_'.$module.'.so')) continue;
+			$dropin .= "<IfModule !".$module."_module>\n    LoadModule ".$module."_module libexec/apache24/mod_".$module.".so\n</IfModule>\n";
+		}
+		$dropin .= "<IfModule ssl_module>\n    Listen 443\n</IfModule>\n";
+		$dropin .= "ServerName ".$conf['hostname']."\n";
+		wf($config_dir.'/modules.d/200_ispconfig.conf', $dropin);
+
+		//* rc starts Apache without /usr/local/bin in PATH; the piped access log (vlogger) runs perl from there
+		wf($config_dir.'/envvars.d/ispconfig.env', "# Written by the ISPConfig installer: vlogger needs perl from /usr/local/bin\nexport PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin\n");
+
+		//* the vhosts reach the php-fpm pools of the panel and the apps vhost through these groups
+		$this->add_user_to_group($conf['apache']['user'], 'ispconfig');
+
+		$this->exec_safe('/usr/local/sbin/apachectl configtest 2>&1');
+		if($this->last_exec_retcode() != 0) {
+			ilog('apachectl configtest: '.implode(' ', (array)$this->last_exec_out()));
+			swriteln('Warning: the Apache configuration test failed, see the install log.');
+		}
+	}
+
+	//* The panel vhost for Apache uses the php-fpm pool ispconfig (dist/tpl/freebsd/apache_ispconfig.vhost.master)
+	public function install_ispconfig() {
+		global $conf;
+
+		parent::install_ispconfig();
+
+		if($conf['apache']['installed'] != true || $this->install_ispconfig_interface != true) return;
+
+		$install_dir = $conf['ispconfig_install_dir'];
+		$fpm_socket = $this->php_fpm_socket('ispconfig');
+
+		$tpl = new tpl($this->get_template_file('apache_ispconfig.vhost'));
+		$tpl->setVar('vhost_port', $conf['apache']['vhost_port']);
+		$tpl->setVar('vhost_port_listen', ($conf['apache']['vhost_port'] == 80 || $conf['apache']['vhost_port'] == 443) ? '#' : '');
+		$has_cert = is_file($install_dir.'/interface/ssl/ispserver.crt') && is_file($install_dir.'/interface/ssl/ispserver.key');
+		$tpl->setVar('ssl_comment', $has_cert ? '' : '#');
+		$tpl->setVar('ssl_bundle_comment', ($has_cert && is_file($install_dir.'/interface/ssl/ispserver.bundle')) ? '' : '#');
+		$tpl->setVar('apache_version', getapacheversion());
+		$tpl->setVar('fpm_socket', $fpm_socket);
+		wf($conf['apache']['vhost_conf_dir'].'/ispconfig.vhost', $tpl->grab());
+		unset($tpl);
+
+		$content = rfsel($conf['ispconfig_install_dir'].'/server/conf-custom/install/php_fpm_pool.conf.master', 'tpl/php_fpm_pool.conf.master');
+		$content = str_replace(array('{fpm_pool}', '{fpm_socket}', '{fpm_user}', '{fpm_group}'), array('ispconfig', $fpm_socket, 'ispconfig', 'ispconfig'), $content);
+		wf($conf['nginx']['php_fpm_pool_dir'].'/ispconfig.conf', $content);
+		ilog('Wrote the Apache panel vhost and the php-fpm pool ispconfig');
+
+		//* install.php only reloads php-fpm for nginx; FreeBSD packages are not started on installation
+		$this->enable_service($conf['nginx']['php_fpm_init_script']);
+		$this->exec_safe('service ? restart 2>&1', $conf['nginx']['php_fpm_init_script']);
+	}
+
+	//* The apps vhost for Apache uses the php-fpm pool apps (dist/tpl/freebsd/apache_apps.vhost.master)
+	public function configure_apps_vhost() {
+		global $conf;
+
+		parent::configure_apps_vhost();
+
+		if($conf['apache']['installed'] != true) return;
+
+		$fpm_socket = $this->php_fpm_socket('apps');
+		$tpl = new tpl($this->get_template_file('apache_apps.vhost'));
+		$tpl->setVar('apps_vhost_ip', $conf['web']['apps_vhost_ip']);
+		$tpl->setVar('apps_vhost_port', $conf['web']['apps_vhost_port']);
+		$tpl->setVar('apps_vhost_dir', $conf['web']['website_basedir'].'/apps');
+		$tpl->setVar('apps_vhost_basedir', $conf['web']['website_basedir']);
+		$tpl->setVar('apps_vhost_servername', ($conf['web']['apps_vhost_servername'] == '') ? '' : 'ServerName '.$conf['web']['apps_vhost_servername']);
+		$has_cert = is_file($conf['ispconfig_install_dir'].'/interface/ssl/ispserver.crt') && is_file($conf['ispconfig_install_dir'].'/interface/ssl/ispserver.key');
+		$tpl->setVar('ssl_comment', $has_cert ? '' : '#');
+		$tpl->setVar('ssl_bundle_comment', '#');
+		$tpl->setVar('apache_version', getapacheversion());
+		$tpl->setVar('logging', ($this->is_update == true) ? get_logging_state() : 'yes');
+		if($conf['rspamd']['installed'] == true) $tpl->setVar('use_rspamd', 'yes');
+		$tpl->setVar('vhost_port_listen', ($conf['web']['apps_vhost_port'] == 80 || $conf['web']['apps_vhost_port'] == 443) ? '#' : '');
+		$tpl->setVar('fpm_socket', $fpm_socket);
+		wf($conf['apache']['vhost_conf_dir'].'/apps.vhost', $tpl->grab());
+		unset($tpl);
+
+		$content = rfsel($conf['ispconfig_install_dir'].'/server/conf-custom/install/apps_php_fpm_pool.conf.master', 'tpl/apps_php_fpm_pool.conf.master');
+		$content = str_replace(array('{fpm_pool}', '{fpm_socket}', '{fpm_domain}', '{fpm_user}', '{fpm_group}'),
+			array('apps', $fpm_socket, 'apps', $conf['web']['apps_vhost_user'], $conf['web']['apps_vhost_group']), $content);
+		wf($conf['nginx']['php_fpm_pool_dir'].'/apps.conf', $content);
+		ilog('Wrote the Apache apps vhost and the php-fpm pool apps');
+	}
+
+	//* Socket of an ISPConfig php-fpm pool in the php-fpm socket directory (created if missing)
+	private function php_fpm_socket($pool) {
+		global $conf;
+		$socket_dir = rtrim($conf['nginx']['php_fpm_socket_dir'], '/');
+		if(!is_dir($socket_dir)) mkdir($socket_dir, 0755, true);
+		return $socket_dir.'/'.$pool.'.sock';
+	}
+
 	public function configure_nginx() {
 		global $conf;
 
