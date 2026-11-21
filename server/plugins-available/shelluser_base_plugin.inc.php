@@ -328,7 +328,7 @@ fi
 					}
 
 					$app->system->usermod($data['old']['username'], 0, $app->system->getgid($data['new']['pgroup']), ($data['new']['chroot'] == 'jailkit' ? '' : $this->_passwd_home($data['new'], $homedir)), $data['new']['shell'], $data['new']['password'], $data['new']['username']);
-					foreach($this->_sftp_groups($data['new']) as $sftp_group) $app->system->add_user_to_group($sftp_group, $data['new']['username']);
+					$this->_set_sftp_groups($data['new']);
 					$app->log("Updated shelluser: ".$data['old']['username'], LOGLEVEL_DEBUG);
 					$this->_set_account_expiry($data['new']);
 
@@ -481,19 +481,33 @@ fi
 	}
 
 	/*
-	 * Home directory in the user database. FreeBSD: a user that is not jailed is
-	 * chrooted by sshd to its directory (ChrootDirectory %h) and starts in
-	 * home/<user>, so the user database has the directory itself.
+	 * Home directory in the user database. FreeBSD: sshd chroots the users. One that is
+	 * not jailed is chrooted to its directory (ChrootDirectory %h) and starts in
+	 * home/<user>, so the user database has the directory itself; a jailed user is
+	 * chrooted to the environment of the website (shelluser_jail_plugin) and starts in
+	 * its home there, /home/<user>.
 	 */
 	private function _passwd_home($user, $homedir) {
 		global $app;
-		return ($app->system->is_freebsd() && $user['chroot'] != 'jailkit') ? $user['dir'] : $homedir;
+		if(!$app->system->is_freebsd()) return $homedir;
+		return ($user['chroot'] == 'jailkit') ? '/home/'.$user['username'] : $user['dir'];
 	}
 
 	//* FreeBSD: the group that sshd restricts to chrooted SFTP (see the FreeBSD installer)
 	private function _sftp_groups($user) {
 		global $app;
 		return ($app->system->is_freebsd() && $user['chroot'] != 'jailkit') ? array('ispcsftp') : array();
+	}
+
+	//* FreeBSD: adds the user to its group and removes it from the other one (the chroot setting changed)
+	private function _set_sftp_groups($user) {
+		global $app;
+		if(!$app->system->is_freebsd()) return;
+		$groups = $this->_sftp_groups($user);
+		foreach(array('ispcsftp', 'ispcjail') as $group) {
+			if(in_array($group, $groups)) $app->system->add_user_to_group($group, $user['username']);
+			else $app->system->remove_user_from_group($group, $user['username']);
+		}
 	}
 
 	private function _setup_ssh_rsa() {
