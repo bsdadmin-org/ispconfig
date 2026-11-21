@@ -37,6 +37,12 @@ class cronjob_jailkit_maintenance extends cronjob {
 	public function onRunJob() {
 		global $app, $conf;
 
+		//* FreeBSD uses jails instead of jailkit (scripts/ispconfig_jails.php updates their template)
+		if($app->system->is_freebsd()) {
+			parent::onRunJob();
+			return;
+		}
+
 		$jailkit_config = $app->getconf->get_server_config($conf['server_id'], 'jailkit');
 		$global_options = $app->system->jailkit_link_options($jailkit_config);
 

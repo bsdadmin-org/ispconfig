@@ -44,6 +44,9 @@ class cron_jailkit_plugin {
 	function onInstall() {
 		global $conf;
 
+		//* FreeBSD: the jail plugins (FreeBSD jails instead of jailkit)
+		if(PHP_OS_FAMILY == 'BSD' && php_uname('s') == 'FreeBSD') return false;
+
 		if($conf['services']['web'] == true) {
 			return true;
 		} else {
