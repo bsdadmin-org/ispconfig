@@ -34,7 +34,7 @@ class postfix_filter_plugin {
 	var $class_name = 'postfix_filter_plugin';
 
 
-	var $postfix_config_dir = '/etc/postfix';
+	var $postfix_config_dir = '/etc/postfix'; // set in onLoad()
 
 	//* This function is called during ispconfig installation to determine
 	//  if a symlink shall be created for this plugin.
@@ -55,6 +55,10 @@ class postfix_filter_plugin {
 
 	function onLoad() {
 		global $app;
+
+		//* FreeBSD: /usr/local/etc/postfix
+		$app->uses('system');
+		$this->postfix_config_dir = $app->system->postfix_config_dir();
 
 		/*
 		Register for the events
@@ -96,26 +100,26 @@ class postfix_filter_plugin {
 			}
 
 			if($type == 'header') {
-				file_put_contents('/etc/postfix/header_checks', $content);
-				$app->log("Writing /etc/postfix/header_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/header_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/header_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 
 			if($type == 'mime_header') {
-				file_put_contents('/etc/postfix/mime_header_checks', $content);
-				$app->log("Writing /etc/postfix/mime_header_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/mime_header_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/mime_header_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 
 			if($type == 'nested_header') {
-				file_put_contents('/etc/postfix/nested_header_checks', $content);
-				$app->log("Writing /etc/postfix/nested_header_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/nested_header_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/nested_header_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 
 			if($type == 'body') {
-				file_put_contents('/etc/postfix/body_checks', $content);
-				$app->log("Writing /etc/postfix/body_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/body_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/body_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 		}
@@ -136,26 +140,26 @@ class postfix_filter_plugin {
 			}
 
 			if($type == 'header') {
-				file_put_contents('/etc/postfix/header_checks', $content);
-				$app->log("Writing /etc/postfix/header_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/header_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/header_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 
 			if($type == 'mime_header') {
-				file_put_contents('/etc/postfix/mime_header_checks', $content);
-				$app->log("Writing /etc/postfix/mime_header_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/mime_header_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/mime_header_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 
 			if($type == 'nested_header') {
-				file_put_contents('/etc/postfix/nested_header_checks', $content);
-				$app->log("Writing /etc/postfix/nested_header_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/nested_header_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/nested_header_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 
 			if($type == 'body') {
-				file_put_contents('/etc/postfix/body_checks', $content);
-				$app->log("Writing /etc/postfix/body_checks", LOGLEVEL_DEBUG);
+				file_put_contents($this->postfix_config_dir.'/body_checks', $content);
+				$app->log("Writing ".$this->postfix_config_dir."/body_checks", LOGLEVEL_DEBUG);
 				$restart = true;
 			}
 		}

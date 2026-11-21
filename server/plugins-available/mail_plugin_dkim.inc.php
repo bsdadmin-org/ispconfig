@@ -41,6 +41,7 @@ class mail_plugin_dkim {
 
 	// private variables
 	var $action = '';
+	var $rspamd_dir = '/etc/rspamd'; // set in onLoad()
 
 	/**
 	 * This function is called during ispconfig installation to determine
@@ -62,6 +63,10 @@ class mail_plugin_dkim {
 	 */
 	public function onLoad() {
 		global $app;
+
+		//* configuration directories of the mail services (FreeBSD: below /usr/local)
+		$app->uses('system');
+		$this->rspamd_dir = $app->system->rspamd_config_dir();
 		/*
 		Register for the events
 		*/
@@ -335,8 +340,8 @@ class mail_plugin_dkim {
 			}
 			if ($this->write_dkim_key($mail_config['dkim_path']."/".$data['new']['domain'], $data['new']['dkim_private'], $data['new']['domain'])) {
 				if($mail_config['content_filter'] == 'rspamd') {
-					$app->system->replaceLine('/etc/rspamd/local.d/dkim_domains.map', 'REGEX:/^' . preg_quote($data['new']['domain'], '/') . ' /', $data['new']['domain'] . ' ' . $mail_config['dkim_path']."/".$data['new']['domain'] . '.private');
-					$app->system->replaceLine('/etc/rspamd/local.d/dkim_selectors.map', 'REGEX:/^' . preg_quote($data['new']['domain'], '/') . ' /', $data['new']['domain'] . ' ' . $data['new']['dkim_selector']);
+					$app->system->replaceLine($this->rspamd_dir.'/local.d/dkim_domains.map', 'REGEX:/^' . preg_quote($data['new']['domain'], '/') . ' /', $data['new']['domain'] . ' ' . $mail_config['dkim_path']."/".$data['new']['domain'] . '.private');
+					$app->system->replaceLine($this->rspamd_dir.'/local.d/dkim_selectors.map', 'REGEX:/^' . preg_quote($data['new']['domain'], '/') . ' /', $data['new']['domain'] . ' ' . $data['new']['dkim_selector']);
 					
 					$app->services->restartServiceDelayed('rspamd', 'reload');
 				} elseif ($this->add_to_amavis($data['new']['domain'], $data['new']['dkim_selector'], $data['old']['dkim_selector'] )) {
@@ -364,8 +369,8 @@ class mail_plugin_dkim {
 		$this->remove_dkim_key($mail_config['dkim_path']."/".$_data['domain'], $_data['domain']);
 		
 		if($mail_config['content_filter'] == 'rspamd') {
-			$app->system->removeLine('/etc/rspamd/local.d/dkim_domains.map', 'REGEX:/^' . preg_quote($_data['domain'], '/') . ' /');
-			$app->system->removeLine('/etc/rspamd/local.d/dkim_selectors.map', 'REGEX:/^' . preg_quote($_data['domain'], '/') . ' /');
+			$app->system->removeLine($this->rspamd_dir.'/local.d/dkim_domains.map', 'REGEX:/^' . preg_quote($_data['domain'], '/') . ' /');
+			$app->system->removeLine($this->rspamd_dir.'/local.d/dkim_selectors.map', 'REGEX:/^' . preg_quote($_data['domain'], '/') . ' /');
 			$app->services->restartServiceDelayed('rspamd', 'reload');
 		} elseif ($this->remove_from_amavis($_data['domain'])) {
 			$app->services->restartServiceDelayed('amavis', 'restart');

@@ -32,6 +32,9 @@ class postfix_server_plugin {
 
 	var $plugin_name = 'postfix_server_plugin';
 	var $class_name = 'postfix_server_plugin';
+	var $postfix_dir = '/etc/postfix'; // set in onLoad()
+	var $rspamd_dir = '/etc/rspamd'; // set in onLoad()
+	var $dovecot_dir = '/etc/dovecot'; // set in onLoad()
 
 	//* This function is called during ispconfig installation to determine
 	//  if a symlink shall be created for this plugin.
@@ -52,6 +55,12 @@ class postfix_server_plugin {
 
 	function onLoad() {
 		global $app;
+
+		//* configuration directories of the mail services (FreeBSD: below /usr/local)
+		$app->uses('system');
+		$this->postfix_dir = $app->system->postfix_config_dir();
+		$this->rspamd_dir = $app->system->rspamd_config_dir();
+		$this->dovecot_dir = $app->system->dovecot_config_dir();
 
 		/*
 		Register for the events
@@ -88,10 +97,10 @@ class postfix_server_plugin {
 		$postfix_version = preg_replace('/.*=\s*/', '', $out[0]);
 		unset($out);
 
-		copy('/etc/postfix/main.cf', '/etc/postfix/main.cf~');
+		copy($this->postfix_dir.'/main.cf', $this->postfix_dir.'/main.cf~');
 
 		if ($mail_config['relayhost'].$mail_config['relayhost_user'].$mail_config['relayhost_password'] != $old_ini_data['mail']['relayhost'].$old_ini_data['mail']['relayhost_user'].$old_ini_data['mail']['relayhost_password']) {
-			$content = file_exists('/etc/postfix/sasl_passwd') ? file_get_contents('/etc/postfix/sasl_passwd') : '';
+			$content = file_exists($this->postfix_dir.'/sasl_passwd') ? file_get_contents($this->postfix_dir.'/sasl_passwd') : '';
 			//* the entries of the old and the current relay host are replaced by the new entry
 			foreach(array_unique(array($old_ini_data['mail']['relayhost'], $mail_config['relayhost'])) as $relayhost) {
 				if($relayhost != '') $content = preg_replace('/^'.preg_quote($relayhost, '/').'\s+[^\n]*(?:\n|)/m','',$content);
@@ -103,7 +112,7 @@ class postfix_server_plugin {
 
 			//* other password maps (relay hosts of the mail domains) are kept
 			$sasl_maps = preg_split('/[\s,]+/', trim((string)shell_exec('postconf -h smtp_sasl_password_maps 2>/dev/null')), -1, PREG_SPLIT_NO_EMPTY);
-			$other_maps = array_filter($sasl_maps, function($map) { return strpos($map, '/etc/postfix/sasl_passwd') === false; });
+			$other_maps = array_filter($sasl_maps, function($map) { return strpos($map, $this->postfix_dir.'/sasl_passwd') === false; });
 
 			if (preg_replace('/^(#[^\n]*|\s+)(:?\n+|)/m','',$content) != '' || !empty($other_maps)) {
 				exec("postconf -e 'smtp_sasl_auth_enable = yes'");
@@ -112,19 +121,19 @@ class postfix_server_plugin {
 			}
 
 			$app->system->exec_safe("postconf -e ?", 'relayhost = '.$mail_config['relayhost']);
-			file_put_contents('/etc/postfix/sasl_passwd', $content);
-			chmod('/etc/postfix/sasl_passwd', 0600);
-			chown('/etc/postfix/sasl_passwd', 'root');
-			chgrp('/etc/postfix/sasl_passwd', 0);
+			file_put_contents($this->postfix_dir.'/sasl_passwd', $content);
+			chmod($this->postfix_dir.'/sasl_passwd', 0600);
+			chown($this->postfix_dir.'/sasl_passwd', 'root');
+			chgrp($this->postfix_dir.'/sasl_passwd', 0);
 			if (count($other_maps) == count($sasl_maps)) {
 				$map_type = trim(shell_exec('postconf -h default_database_type 2>/dev/null'));
 				if ($map_type === '' || $map_type === false) $map_type = 'hash';
-				$app->system->exec_safe("postconf -e ?", 'smtp_sasl_password_maps = '.implode(', ', array_merge($other_maps, array($map_type.':/etc/postfix/sasl_passwd'))));
+				$app->system->exec_safe("postconf -e ?", 'smtp_sasl_password_maps = '.implode(', ', array_merge($other_maps, array($map_type.':'.$this->postfix_dir.'/sasl_passwd'))));
 			}
 			exec("postconf -e 'smtp_sasl_security_options ='");
-			exec('postmap /etc/postfix/sasl_passwd');
+			$app->system->exec_safe('postmap ?', $this->postfix_dir.'/sasl_passwd');
 			//* the indexed maps contain the passwords too
-			foreach(glob('/etc/postfix/sasl_passwd.*') as $map) $app->system->chmod($map, 0600);
+			foreach(glob($this->postfix_dir.'/sasl_passwd.*') as $map) $app->system->chmod($map, 0600);
 			$postfix_restart=true;
 		}
 
@@ -285,7 +294,7 @@ class postfix_server_plugin {
 			$dovecot_protocols = 'imap pop3';
 
 			//* dovecot-lmtpd
-			if( ($configure_lmtp = (is_file('/usr/lib/dovecot/lmtp') || is_file('/usr/libexec/dovecot/lmtp'))) ||
+			if( ($configure_lmtp = $app->system->dovecot_has('lmtp')) ||
 			    ($mail_config["mailbox_virtual_uidgid_maps"] == 'y') )
 			{
 				$virtual_transport = 'lmtp:unix:private/dovecot-lmtp';
@@ -293,7 +302,7 @@ class postfix_server_plugin {
 			}
 
 			//* dovecot-managesieved
-			if(is_file('/usr/lib/dovecot/managesieve') || is_file('/usr/libexec/dovecot/managesieve')) {
+			if($app->system->dovecot_has('managesieve')) {
 				$dovecot_protocols .= ' sieve';
 			}
 
@@ -305,9 +314,10 @@ class postfix_server_plugin {
 			}
 
 			$out = null;
-			exec("grep '^protocols\s' /etc/dovecot/dovecot.conf", $out);
+			$app->system->exec_safe("grep '^protocols\s' ?", $this->dovecot_dir.'/dovecot.conf');
+			$out = $app->system->last_exec_out();
 			if($out[0] != "protocols = $dovecot_protocols") {
-				$app->system->replaceLine("/etc/dovecot/dovecot.conf", 'REGEX:/^protocols\s=/', "protocols = $dovecot_protocols");
+				$app->system->replaceLine($this->dovecot_dir."/dovecot.conf", 'REGEX:/^protocols\s=/', "protocols = $dovecot_protocols");
 				exec($conf['init_scripts'] . '/' . 'dovecot restart');
 			}
 		}
@@ -375,8 +385,8 @@ class postfix_server_plugin {
 				$mail_config['dkim_path'] = substr($mail_config['dkim_path'], 0, strlen($mail_config['dkim_path'])-1);
 			}
 			$dkim_domains = $app->db->queryAllRecords('SELECT `dkim_selector`, `domain` FROM `mail_domain` WHERE `dkim` = ? ORDER BY `domain` ASC', 'y');
-			$fpp = fopen('/etc/rspamd/local.d/dkim_domains.map', 'w');
-			$fps = fopen('/etc/rspamd/local.d/dkim_selectors.map', 'w');
+			$fpp = fopen($this->rspamd_dir.'/local.d/dkim_domains.map', 'w');
+			$fps = fopen($this->rspamd_dir.'/local.d/dkim_selectors.map', 'w');
 			foreach($dkim_domains as $dkim_domain) {
 				fwrite($fpp, $dkim_domain['domain'] . ' ' . $mail_config['dkim_path'] . '/' . $dkim_domain['domain'] . '.private' . "\n");
 				fwrite($fps, $dkim_domain['domain'] . ' ' . $dkim_domain['dkim_selector'] . "\n");
@@ -456,13 +466,13 @@ class postfix_server_plugin {
 			$tpl->setVar('rspamd_password', $rspamd_password);
 			//* created readable by root only, group and mode are set below
 			$old_umask = umask(0077);
-			$app->system->file_put_contents('/etc/rspamd/local.d/worker-controller.inc', $tpl->grab());
+			$app->system->file_put_contents($this->rspamd_dir.'/local.d/worker-controller.inc', $tpl->grab());
 			umask($old_umask);
-			$app->system->chgrp('/etc/rspamd/local.d/worker-controller.inc', '_rspamd');
-			$app->system->chmod('/etc/rspamd/local.d/worker-controller.inc', 0640);
+			$app->system->chgrp($this->rspamd_dir.'/local.d/worker-controller.inc', $app->system->rspamd_group());
+			$app->system->chmod($this->rspamd_dir.'/local.d/worker-controller.inc', 0640);
 			//* The controller requires the password from every address (replaces the secure_ip list of the package configuration), other settings in the file stay
-			$controller_override = '/etc/rspamd/override.d/worker-controller.inc';
-			if(is_dir('/etc/rspamd/override.d')) {
+			$controller_override = $this->rspamd_dir.'/override.d/worker-controller.inc';
+			if(is_dir($this->rspamd_dir.'/override.d')) {
 				$controller_override_content = is_file($controller_override) ? (string)$app->system->file_get_contents($controller_override) : '';
 				if(!preg_match('/^\s*secure_ip\b/m', $controller_override_content)) $app->system->file_put_contents($controller_override, ltrim(rtrim($controller_override_content)."\nsecure_ip = [];\n"));
 			}

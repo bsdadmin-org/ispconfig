@@ -771,7 +771,7 @@ class letsencrypt {
 			$this->_deny_list_serials = [];
 			foreach([
 						'/usr/local/ispconfig/interface/ssl/ispserver.crt',
-						'/etc/postfix/smtpd.cert',
+						$app->system->postfix_config_dir().'/smtpd.cert',
 						'/etc/ssl/private/pure-ftpd.pem'
 					] as $possible_cert_file) {
 				$cert = $this->extract_first_certificate($possible_cert_file);
