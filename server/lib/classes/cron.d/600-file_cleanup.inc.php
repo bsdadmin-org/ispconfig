@@ -38,7 +38,7 @@ class cronjob_file_cleanup extends cronjob {
 		global $app;
 
 		/* currently we only cleanup rspamd config files, so bail if not needed */
-		if (! is_dir("/etc/rspamd/local.d/users/")) {
+		if (! is_dir($app->system->rspamd_config_dir().'/local.d/users/')) {
 			return false;
 		}
 
@@ -51,7 +51,7 @@ class cronjob_file_cleanup extends cronjob {
 		$server_id = $conf['server_id'];
 
 		/* rspamd config file cleanup */
-		if (is_dir("/etc/rspamd/local.d/users/")) {
+		if (is_dir($app->system->rspamd_config_dir().'/local.d/users/')) {
 			//* a failed query must not look like a table without records
 			$app->db->errorNumber = 0;
 
@@ -106,7 +106,7 @@ class cronjob_file_cleanup extends cronjob {
 				return;
 			}
 
-			foreach (glob('/etc/rspamd/local.d/users/*.conf') as $file) {
+			foreach (glob($app->system->rspamd_config_dir().'/local.d/users/*.conf') as $file) {
 				if($handle = fopen($file, 'r')) {
 					if(($line = fgets($handle)) !== false) {
 						if(preg_match('/^((?:global|spamfilter)_wblist|ispc_(spamfilter_user|mail_user|mail_forwarding))[_-](\d+)\s/', $line, $matches)) {

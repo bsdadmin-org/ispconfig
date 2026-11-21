@@ -32,8 +32,9 @@ class rspamd_plugin {
 
 	var $plugin_name = 'rspamd_plugin';
 	var $class_name  = 'rspamd_plugin';
-	var $users_config_dir = '/etc/rspamd/local.d/users/';
+	var $users_config_dir = '/etc/rspamd/local.d/users/'; // set in onLoad()
 	var $action = '';
+	var $rspamd_dir = '/etc/rspamd'; // set in onLoad()
 
 	//* This function is called during ispconfig installation to determine
 	//  if a symlink shall be created for this plugin.
@@ -104,6 +105,11 @@ class rspamd_plugin {
 	function onLoad() {
 		global $app;
 
+		//* configuration directories of the mail services (FreeBSD: below /usr/local)
+		$app->uses('system');
+		$this->rspamd_dir = $app->system->rspamd_config_dir();
+		$this->users_config_dir = $this->rspamd_dir.'/local.d/users/';
+
 		/*
 		Register for the events
 		*/
@@ -144,7 +150,7 @@ class rspamd_plugin {
 	function user_settings_update($event_name, $data, $internal = false) {
 		global $app, $conf;
 
-		if(!is_dir('/etc/rspamd')) {
+		if(!is_dir($this->rspamd_dir)) {
 			return;
 		}
 
@@ -423,7 +429,7 @@ class rspamd_plugin {
 		$app->uses('getconf,system,functions');
 		$mail_config = $app->getconf->get_server_config($conf['server_id'], 'mail');
 
-		if(is_dir('/etc/rspamd')) {
+		if(is_dir($this->rspamd_dir)) {
 			$global_filter = false;
 			//* Create the config file
 			$filter = null;
@@ -524,7 +530,7 @@ class rspamd_plugin {
 		$app->uses('getconf');
 		$mail_config = $app->getconf->get_server_config($conf['server_id'], 'mail');
 
-		if(is_dir('/etc/rspamd')) {
+		if(is_dir($this->rspamd_dir)) {
 			//* delete the config file
 			if($event_name === 'mail_access_delete') {
 				$wblist_file = $this->users_config_dir.'global_wblist_'.intval($data['old']['access_id']).'.conf';
@@ -544,7 +550,7 @@ class rspamd_plugin {
 	function server_update($event_name, $data) {
 		global $app, $conf;
 
-		if(!is_dir('/etc/rspamd')) {
+		if(!is_dir($this->rspamd_dir)) {
 			return;
 		}
 
@@ -598,7 +604,8 @@ class rspamd_plugin {
 			//* the files with passwords are created readable by root only, group and mode are set below
 			$old_umask = umask();
 			if(in_array($f, array('redis.conf', 'classifier-bayes.conf'))) umask(0077);
-			$app->system->file_put_contents("/etc/rspamd/local.d/{$f}", $tpl->grab());
+			//* the templates name files below /etc/rspamd (FreeBSD: /usr/local/etc/rspamd)
+			$app->system->file_put_contents($this->rspamd_dir."/local.d/{$f}", str_replace('/etc/rspamd/', $this->rspamd_dir.'/', $tpl->grab()));
 			umask($old_umask);
 
 			if($mail_config['content_filter'] == 'rspamd'){
@@ -607,8 +614,9 @@ class rspamd_plugin {
 		}
 
 		# protect passwords in these files
-		exec('chgrp _rspamd /etc/rspamd/local.d/redis.conf /etc/rspamd/local.d/classifier-bayes.conf /etc/rspamd/local.d/worker-controller.inc');
-		exec('chmod 640 /etc/rspamd/local.d/redis.conf /etc/rspamd/local.d/classifier-bayes.conf /etc/rspamd/local.d/worker-controller.inc');
+		$protected_files = array($this->rspamd_dir.'/local.d/redis.conf', $this->rspamd_dir.'/local.d/classifier-bayes.conf', $this->rspamd_dir.'/local.d/worker-controller.inc');
+		$app->system->exec_safe('chgrp ? ? ? ?', $app->system->rspamd_group(), $protected_files[0], $protected_files[1], $protected_files[2]);
+		$app->system->exec_safe('chmod 640 ? ? ?', $protected_files[0], $protected_files[1], $protected_files[2]);
 
 		# inbound DMARC policy enforcement (local.d/dmarc.conf), controlled by the mail server config
 		$tpl = new tpl();
@@ -618,8 +626,8 @@ class rspamd_plugin {
 			$tpl->newTemplate("rspamd_dmarc.conf.master");
 		}
 		$tpl->setVar('dmarc_actions', $this->_get_dmarc_actions(isset($mail_config['rspamd_dmarc_enforcement']) ? $mail_config['rspamd_dmarc_enforcement'] : 'disabled'));
-		$app->system->file_put_contents('/etc/rspamd/local.d/dmarc.conf', $tpl->grab());
-		exec('chmod a+r,-x+X /etc/rspamd/local.d/dmarc.conf');
+		$app->system->file_put_contents($this->rspamd_dir.'/local.d/dmarc.conf', $tpl->grab());
+		$app->system->exec_safe('chmod a+r,-x+X ?', $this->rspamd_dir.'/local.d/dmarc.conf');
 		if($mail_config['content_filter'] == 'rspamd'){
 			$app->services->restartServiceDelayed('rspamd', 'reload');
 		}
