@@ -493,10 +493,14 @@ fi
 		return ($user['chroot'] == 'jailkit') ? '/home/'.$user['username'] : $user['dir'];
 	}
 
-	//* FreeBSD: the group that sshd restricts to chrooted SFTP (see the FreeBSD installer)
+	/*
+	 * FreeBSD: the group of the account on the host, sshd (see the FreeBSD installer) restricts
+	 * ispcsftp to chrooted SFTP and chroots ispcjail to the environment of the website
+	 */
 	private function _sftp_groups($user) {
 		global $app;
-		return ($app->system->is_freebsd() && $user['chroot'] != 'jailkit') ? array('ispcsftp') : array();
+		if(!$app->system->is_freebsd()) return array();
+		return ($user['chroot'] == 'jailkit') ? array('ispcjail') : array('ispcsftp');
 	}
 
 	//* FreeBSD: adds the user to its group and removes it from the other one (the chroot setting changed)
