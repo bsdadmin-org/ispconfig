@@ -333,6 +333,8 @@ function updateDbAndIni() {
 	// do not switch to rspamd automatically!
 	// $tpl_ini_array['mail']['content_filter'] = @($conf['rspamd']['installed']) ? 'rspamd' : 'amavisd';
 	$tpl_ini_array['mail']['rspamd_available'] = @($conf['rspamd']['installed']) ? 'y' : 'n';
+	//* a dist config may have its own DKIM key directory
+	if(!empty($conf['mail']['dkim_path'])) $tpl_ini_array['mail']['dkim_path'] = $conf['mail']['dkim_path'];
 	$tpl_ini_array['dns']['bind_user'] = $conf['bind']['bind_user'];
 	$tpl_ini_array['dns']['bind_group'] = $conf['bind']['bind_group'];
 	$tpl_ini_array['dns']['bind_zonefiles_dir'] = $conf['bind']['bind_zonefiles_dir'];
