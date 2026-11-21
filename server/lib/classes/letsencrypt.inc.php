@@ -204,7 +204,12 @@ class letsencrypt {
 				$daemon = 'nginx';
 				break;
 			default:
-				if(is_file($conf['init_scripts'] . '/' . 'httpd24-httpd') || is_dir('/opt/rh/httpd24/root/etc/httpd')) {
+				$app->uses('getconf');
+				$web_config = $app->getconf->get_server_config($conf['server_id'], 'web');
+				if(!empty($web_config['apache_init_script'])) {
+					//* the server setting, like web_module::restartHttpd()
+					$daemon = $web_config['apache_init_script'];
+				} elseif(is_file($conf['init_scripts'] . '/' . 'httpd24-httpd') || is_dir('/opt/rh/httpd24/root/etc/httpd')) {
 					$daemon = 'httpd24-httpd';
 				} elseif(is_file($conf['init_scripts'] . '/' . 'httpd') || is_dir('/etc/httpd')) {
 					$daemon = 'httpd';
