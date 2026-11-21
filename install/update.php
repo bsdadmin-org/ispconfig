@@ -551,7 +551,8 @@ if($reconfigure_services_answer == 'yes' || $reconfigure_services_answer == 'sel
 		} elseif($conf['bind']['installed'] == true) {
 			swriteln('Configuring BIND');
 			$inst->configure_bind();
-			if(!is_installed('haveged')) {
+			//* haveged only helps where the kernel counts entropy (Linux)
+			if(!is_installed('haveged') && is_readable('/proc/sys/kernel/random/entropy_avail')) {
 				swriteln("[INFO] haveged not detected - DNSSEC can fail");
 			}
 		} else {
