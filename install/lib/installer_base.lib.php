@@ -531,6 +531,8 @@ class installer_base extends stdClass {
 		$tpl_ini_array['mail']['mail_filter_syntax'] = ($conf['dovecot']['installed'] == true)?'sieve':'maildrop';
 		$tpl_ini_array['mail']['content_filter'] = @($conf['rspamd']['installed']) ? 'rspamd' : 'amavisd';
 		$tpl_ini_array['mail']['rspamd_available'] = @($conf['rspamd']['installed']) ? 'y' : 'n';
+		//* a dist config may have its own DKIM key directory
+		if(!empty($conf['mail']['dkim_path'])) $tpl_ini_array['mail']['dkim_path'] = $conf['mail']['dkim_path'];
 		$tpl_ini_array['dns']['bind_user'] = $conf['bind']['bind_user'];
 		$tpl_ini_array['dns']['bind_group'] = $conf['bind']['bind_group'];
 		$tpl_ini_array['dns']['bind_zonefiles_dir'] = $conf['bind']['bind_zonefiles_dir'];
@@ -1932,7 +1934,7 @@ class installer_base extends stdClass {
 		$configure_lmtp = false;
 
 		// use lmtp if installed
-		if($configure_lmtp = (is_file('/usr/lib/dovecot/lmtp') || is_file('/usr/libexec/dovecot/lmtp'))) {
+		if($configure_lmtp = (is_file('/usr/lib/dovecot/lmtp') || is_file('/usr/libexec/dovecot/lmtp') || is_file('/usr/local/libexec/dovecot/lmtp'))) {
 			$virtual_transport = 'lmtp:unix:private/dovecot-lmtp';
 		}
 
@@ -2120,11 +2122,19 @@ class installer_base extends stdClass {
 		}
 
 		//* dovecot-managesieved
-		if(is_file('/usr/lib/dovecot/managesieve') || is_file('/usr/libexec/dovecot/managesieve')) {
+		if(is_file('/usr/lib/dovecot/managesieve') || is_file('/usr/libexec/dovecot/managesieve') || is_file('/usr/local/libexec/dovecot/managesieve')) {
 			$dovecot_protocols .= ' sieve';
 		}
 
 		replaceLine($config_dir.'/'.$configfile, 'protocols = imap pop3', "protocols = $dovecot_protocols", 1, 0);
+
+		//* the templates have the certificate of postfix in /etc/postfix
+		if($conf['postfix']['config_dir'] != '/etc/postfix') {
+			$content = file_get_contents($config_dir.'/'.$configfile);
+			$content = str_replace('/etc/postfix/smtpd.', $conf['postfix']['config_dir'].'/smtpd.', $content);
+			file_put_contents($config_dir.'/'.$configfile, $content);
+			unset($content);
+		}
 
 		//* dovecot-sql.conf
 		$configfile = 'dovecot-sql.conf';
@@ -2297,6 +2307,10 @@ class installer_base extends stdClass {
 	public function configure_rspamd() {
 		global $conf;
 
+		//* the dist configs have the directory (FreeBSD: /usr/local/etc/rspamd); the group is _rspamd on Debian, rspamd elsewhere
+		$rspamd_dir = $conf['rspamd']['config_dir'];
+		$rspamd_group = is_group('_rspamd') ? '_rspamd' : 'rspamd';
+
 		//* These postconf commands will be executed on installation and update
 		$server_ini_rec = $this->db->queryOneRecord("SELECT mail_server, config FROM ?? WHERE server_id = ?", $conf["mysql"]["database"] . '.server', $conf['server_id']);
 		$server_ini_array = ini_to_array(stripslashes($server_ini_rec['config']));
@@ -2378,19 +2392,19 @@ class installer_base extends stdClass {
 			exec("usermod -a -G amavis rspamd");
 		}
 
-		if(!is_dir('/etc/rspamd/local.d/')){
-			mkdir('/etc/rspamd/local.d/', 0755, true);
-			chmod('/etc/rspamd/local.d/', 0755);
+		if(!is_dir($rspamd_dir.'/local.d/')){
+			mkdir($rspamd_dir.'/local.d/', 0755, true);
+			chmod($rspamd_dir.'/local.d/', 0755);
 		}
 
-		if(!is_dir('/etc/rspamd/local.d/maps.d/')){
-			mkdir('/etc/rspamd/local.d/maps.d/', 0755, true);
-			chmod('/etc/rspamd/local.d/maps.d/', 0755);
+		if(!is_dir($rspamd_dir.'/local.d/maps.d/')){
+			mkdir($rspamd_dir.'/local.d/maps.d/', 0755, true);
+			chmod($rspamd_dir.'/local.d/maps.d/', 0755);
 		}
 
-		if(!is_dir('/etc/rspamd/override.d/')){
-			mkdir('/etc/rspamd/override.d/', 0755, true);
-			chmod('/etc/rspamd/override.d/', 0755);
+		if(!is_dir($rspamd_dir.'/override.d/')){
+			mkdir($rspamd_dir.'/override.d/', 0755, true);
+			chmod($rspamd_dir.'/override.d/', 0755);
 		}
 
 		if ( substr($mail_config['dkim_path'], strlen($mail_config['dkim_path'])-1) == '/' ) {
@@ -2398,8 +2412,8 @@ class installer_base extends stdClass {
 		}
 		$dkim_domains = $this->db->queryAllRecords('SELECT `dkim_selector`, `domain` FROM ?? WHERE `dkim` = ? ORDER BY `domain` ASC', $conf['mysql']['database'] . '.mail_domain', 'y');
 		# should move maps to local.d/maps.d/ ?
-		$fpp = fopen('/etc/rspamd/local.d/dkim_domains.map', 'w');
-		$fps = fopen('/etc/rspamd/local.d/dkim_selectors.map', 'w');
+		$fpp = fopen($rspamd_dir.'/local.d/dkim_domains.map', 'w');
+		$fps = fopen($rspamd_dir.'/local.d/dkim_selectors.map', 'w');
 		foreach($dkim_domains as $dkim_domain) {
 			fwrite($fpp, $dkim_domain['domain'] . ' ' . $mail_config['dkim_path'] . '/' . $dkim_domain['domain'] . '.private' . "\n");
 			fwrite($fps, $dkim_domain['domain'] . ' ' . $dkim_domain['dkim_selector'] . "\n");
@@ -2450,7 +2464,7 @@ class installer_base extends stdClass {
 			//* the files with passwords are created readable by root only, group and mode are set below
 			$old_umask = umask();
 			if(in_array($f, array('redis.conf', 'classifier-bayes.conf'))) umask(0077);
-			wf("/etc/rspamd/local.d/{$f}", $tpl->grab());
+			wf($rspamd_dir."/local.d/{$f}", $tpl->grab());
 			umask($old_umask);
 		}
 
@@ -2468,9 +2482,9 @@ class installer_base extends stdClass {
 		);
 		foreach ($local_d as $f) {
 			if(file_exists($conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master")) {
-				exec('cp '.$conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master /etc/rspamd/local.d/{$f}");
+				$this->exec_safe('cp ? ?', $conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master", $rspamd_dir."/local.d/{$f}");
 			} else {
-				exec("cp tpl/rspamd_{$f}.master /etc/rspamd/local.d/{$f}");
+				$this->exec_safe('cp ? ?', "tpl/rspamd_{$f}.master", $rspamd_dir."/local.d/{$f}");
 			}
 		}
 
@@ -2481,16 +2495,16 @@ class installer_base extends stdClass {
 		);
 		foreach ($override_d as $f) {
 			if(file_exists($conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master")) {
-				exec('cp '.$conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master /etc/rspamd/override.d/{$f}");
+				$this->exec_safe('cp ? ?', $conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master", $rspamd_dir."/override.d/{$f}");
 			} else {
-				exec("cp tpl/rspamd_{$f}.master /etc/rspamd/override.d/{$f}");
+				$this->exec_safe('cp ? ?', "tpl/rspamd_{$f}.master", $rspamd_dir."/override.d/{$f}");
 			}
 		}
 
 		# inbound DMARC policy enforcement (local.d/dmarc.conf), controlled by the mail server config.
 		# Only create it if it does not exist yet, so that the panel-managed file and any admin
 		# customizations are never overwritten or removed during an update.
-		if(!file_exists('/etc/rspamd/local.d/dmarc.conf')) {
+		if(!file_exists($rspamd_dir.'/local.d/dmarc.conf')) {
 			$dmarc_mode = isset($mail_config['rspamd_dmarc_enforcement']) ? $mail_config['rspamd_dmarc_enforcement'] : 'disabled';
 			switch($dmarc_mode) {
 				case 'reject':
@@ -2509,7 +2523,7 @@ class installer_base extends stdClass {
 				$tpl->newTemplate("rspamd_dmarc.conf.master");
 			}
 			$tpl->setVar('dmarc_actions', $dmarc_actions);
-			wf('/etc/rspamd/local.d/dmarc.conf', $tpl->grab());
+			wf($rspamd_dir.'/local.d/dmarc.conf', $tpl->grab());
 		}
 
 		# local.d/maps.d templates without template tags
@@ -2521,18 +2535,18 @@ class installer_base extends stdClass {
 		);
 		foreach ($maps_d as $f) {
 			if(file_exists($conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master")) {
-				exec('cp '.$conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master /etc/rspamd/local.d/maps.d/{$f}");
+				$this->exec_safe('cp ? ?', $conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd_{$f}.master", $rspamd_dir."/local.d/maps.d/{$f}");
 			} else {
-				exec("cp tpl/rspamd_{$f}.master /etc/rspamd/local.d/maps.d/{$f}");
+				$this->exec_safe('cp ? ?', "tpl/rspamd_{$f}.master", $rspamd_dir."/local.d/maps.d/{$f}");
 			}
 		}
 
 		# rename rspamd templates we no longer use
-		if(file_exists("/etc/rspamd/local.d/greylist.conf")) {
-			rename("/etc/rspamd/local.d/greylist.conf", "/etc/rspamd/local.d/greylist.old");
+		if(file_exists($rspamd_dir."/local.d/greylist.conf")) {
+			rename($rspamd_dir."/local.d/greylist.conf", $rspamd_dir."/local.d/greylist.old");
 		}
-		if(file_exists("/etc/rspamd/local.d/users.conf")) {
-			rename("/etc/rspamd/local.d/users.conf", "/etc/rspamd/local.d/users.conf.old");
+		if(file_exists($rspamd_dir."/local.d/users.conf")) {
+			rename($rspamd_dir."/local.d/users.conf", $rspamd_dir."/local.d/users.conf.old");
 		}
 
 		# migrate conf-custom rspamd_users.conf.master to rspamd_settings.conf.master
@@ -2546,23 +2560,36 @@ class installer_base extends stdClass {
 		# appended the directive without a trailing newline, so it can be the last line of the file
 		# without a line break or even be glued to the end of the previous line. rspamd does not
 		# start as long as the include points to the file that has been renamed above.
-		if(file_exists('/etc/rspamd/rspamd.conf')) {
-			$rspamd_conf = rf('/etc/rspamd/rspamd.conf');
+		if(file_exists($rspamd_dir.'/rspamd.conf')) {
+			$rspamd_conf = rf($rspamd_dir.'/rspamd.conf');
 			$rspamd_conf_new = preg_replace('@(\r?\n)?[ \t]*\.include[ \t]+"\$LOCAL_CONFDIR/local\.d/users\.conf"[ \t]*@', '', $rspamd_conf);
 			if($rspamd_conf_new !== null && $rspamd_conf_new !== $rspamd_conf) {
-				wf('/etc/rspamd/rspamd.conf', $rspamd_conf_new);
+				wf($rspamd_dir.'/rspamd.conf', $rspamd_conf_new);
 			}
 		}
 
 		//* the files with passwords keep their mode, it is set below
-		exec('find /etc/rspamd/local.d /etc/rspamd/local.d/maps.d /etc/rspamd/override.d -mindepth 1 -maxdepth 1 ! -path /etc/rspamd/local.d/redis.conf ! -path /etc/rspamd/local.d/classifier-bayes.conf ! -path /etc/rspamd/local.d/worker-controller.inc -exec chmod a+r,-x+X {} + 2>/dev/null');
-		# protect passwords in these files
-		exec('chgrp _rspamd /etc/rspamd/local.d/redis.conf /etc/rspamd/local.d/classifier-bayes.conf');
-		exec('chmod 640 /etc/rspamd/local.d/redis.conf /etc/rspamd/local.d/classifier-bayes.conf');
+		//* the templates name files below /etc/rspamd
+		if($rspamd_dir != '/etc/rspamd') {
+			foreach(array_merge((array)glob($rspamd_dir.'/local.d/*'), (array)glob($rspamd_dir.'/override.d/*')) as $file) {
+				if(!is_file($file) || is_link($file)) continue;
+				$content = file_get_contents($file);
+				//* not inside a path that was already rewritten (/usr/local/etc/rspamd/) on an earlier run
+				$new_content = preg_replace('#(?<![\w.-])/etc/rspamd/#', $rspamd_dir.'/', $content);
+				if($new_content !== $content) file_put_contents($file, $new_content);
+			}
+		}
 
-		if(file_exists('/etc/rspamd/local.d/worker-controller.inc')) {
-			exec('chgrp _rspamd /etc/rspamd/local.d/worker-controller.inc');
-			exec('chmod 640 /etc/rspamd/local.d/worker-controller.inc');
+		$this->exec_safe('find ? ? ? -mindepth 1 -maxdepth 1 ! -path ? ! -path ? ! -path ? -exec chmod a+r,-x+X {} + 2>/dev/null',
+			$rspamd_dir.'/local.d', $rspamd_dir.'/local.d/maps.d', $rspamd_dir.'/override.d',
+			$rspamd_dir.'/local.d/redis.conf', $rspamd_dir.'/local.d/classifier-bayes.conf', $rspamd_dir.'/local.d/worker-controller.inc');
+		# protect passwords in these files
+		$this->exec_safe('chgrp ? ? ?', $rspamd_group, $rspamd_dir.'/local.d/redis.conf', $rspamd_dir.'/local.d/classifier-bayes.conf');
+		$this->exec_safe('chmod 640 ? ?', $rspamd_dir.'/local.d/redis.conf', $rspamd_dir.'/local.d/classifier-bayes.conf');
+
+		if(file_exists($rspamd_dir.'/local.d/worker-controller.inc')) {
+			$this->exec_safe('chgrp ? ?', $rspamd_group, $rspamd_dir.'/local.d/worker-controller.inc');
+			$this->exec_safe('chmod 640 ?', $rspamd_dir.'/local.d/worker-controller.inc');
 		}
 
 		# unneccesary, since this was done above?
@@ -2602,24 +2629,24 @@ class installer_base extends stdClass {
 		}
 		$tpl->setVar('rspamd_password', $this->rspamd_ucl_string($rspamd_password));
 		$old_umask = umask(0077);
-		wf('/etc/rspamd/local.d/worker-controller.inc', $tpl->grab());
+		wf($rspamd_dir.'/local.d/worker-controller.inc', $tpl->grab());
 		umask($old_umask);
-		exec('chgrp _rspamd /etc/rspamd/local.d/worker-controller.inc');
-		chmod('/etc/rspamd/local.d/worker-controller.inc', 0640);
+		$this->exec_safe('chgrp ? ?', $rspamd_group, $rspamd_dir.'/local.d/worker-controller.inc');
+		chmod($rspamd_dir.'/local.d/worker-controller.inc', 0640);
 		//* The controller requires the password from every address (replaces the secure_ip list of the package configuration), other settings in the file stay
-		$controller_override = '/etc/rspamd/override.d/worker-controller.inc';
+		$controller_override = $rspamd_dir.'/override.d/worker-controller.inc';
 		$controller_override_content = is_file($controller_override) ? rf($controller_override) : '';
 		if(!preg_match('/^\s*secure_ip\b/m', $controller_override_content)) wf($controller_override, ltrim(rtrim($controller_override_content)."\nsecure_ip = [];\n"));
 
 		// rspamd.local.lua
 		if(file_exists($conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd.local.lua.master")) {
-			exec('cp '.$conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd.local.lua.master /etc/rspamd/rspamd.local.lua");
+			$this->exec_safe('cp ? ?', $conf['ispconfig_install_dir']."/server/conf-custom/install/rspamd.local.lua.master", $rspamd_dir.'/rspamd.local.lua');
 		} else {
-			exec("cp tpl/rspamd.local.lua.master /etc/rspamd/rspamd.local.lua");
+			$this->exec_safe('cp ? ?', 'tpl/rspamd.local.lua.master', $rspamd_dir.'/rspamd.local.lua');
 		}
-		if(file_exists('/etc/rspamd/rspamd.local.lua')) {
-			exec('chgrp _rspamd /etc/rspamd/rspamd.local.lua');
-			exec('chmod 640 /etc/rspamd/rspamd.local.lua');
+		if(file_exists($rspamd_dir.'/rspamd.local.lua')) {
+			$this->exec_safe('chgrp ? ?', $rspamd_group, $rspamd_dir.'/rspamd.local.lua');
+			$this->exec_safe('chmod 640 ?', $rspamd_dir.'/rspamd.local.lua');
 		}
 
 	}
