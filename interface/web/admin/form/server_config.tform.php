@@ -113,7 +113,7 @@ $form["tabs"]['server'] = array(
 			'datatype' => 'VARCHAR',
 			'formtype' => 'SELECT',
 			'default' => 'bastille',
-			'value' => array('bastille' => 'bastille', 'ufw' => 'ufw'),
+			'value' => array('bastille' => 'bastille', 'ufw' => 'ufw', 'pf' => 'pf'),
 			'width' => '40',
 			'maxlength' => '255'
 		),
