@@ -428,7 +428,7 @@ if(isset($conf['xmpp']['installed']) && $conf['xmpp']['installed'] == true) {
 	$conf['services']['xmpp'] = check_service_config_state('xmpp_server', false);
 }
 
-if(isset($conf['ufw']['installed']) && $conf['ufw']['installed'] == true || isset($conf['firewall']['installed']) && $conf['firewall']['installed'] == true) {
+if(isset($conf['ufw']['installed']) && $conf['ufw']['installed'] == true || isset($conf['firewall']['installed']) && $conf['firewall']['installed'] == true || !empty($conf['pf']['installed'])) {
 	$conf['services']['firewall'] = check_service_config_state('firewall_server', true);
 } else {
 	$conf['services']['firewall'] = check_service_config_state('firewall_server', false);
@@ -617,7 +617,11 @@ if($reconfigure_services_answer == 'yes' || $reconfigure_services_answer == 'sel
   }
 
 	if($conf['services']['firewall'] && $inst->reconfigure_app('Firewall', $reconfigure_services_answer)) {
-		if(isset($conf['ufw']['installed']) && $conf['ufw']['installed'] == true) {
+		if(!empty($conf['pf']['installed'])) {
+			//* pf (FreeBSD)
+			swriteln('Configuring pf Firewall');
+			$inst->configure_pf_firewall();
+		} elseif(isset($conf['ufw']['installed']) && $conf['ufw']['installed'] == true) {
 			//* Configure Ubuntu Firewall
 			$conf['services']['firewall'] = true;
 			swriteln('Configuring Ubuntu Firewall');

@@ -552,7 +552,13 @@ if($install_mode == 'standard' || strtolower($inst->simple_query('Configure Fire
 	if(!isset($conf['firewall']['installed'])) {
 		$conf['firewall']['installed'] = false;
 	}
-	if(!$conf['ufw']['installed'] && !$conf['firewall']['installed']) {
+	//* pf (detected by the FreeBSD dist lib): rules in a pf anchor
+	if(!empty($conf['pf']['installed'])) {
+		swriteln('Configuring pf Firewall');
+		$inst->configure_pf_firewall();
+		$conf['services']['firewall'] = true;
+	}
+	if(!$conf['ufw']['installed'] && !$conf['firewall']['installed'] && empty($conf['pf']['installed'])) {
 		$conf['ufw']['installed'] = $inst->force_configure_app('Ubuntu Firewall', ($install_mode == 'expert'));
 		$conf['firewall']['installed'] = $inst->force_configure_app('Bastille Firewall', ($install_mode == 'expert'));
 	}
