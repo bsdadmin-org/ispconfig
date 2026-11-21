@@ -1,4 +1,4 @@
-#!/usr/bin/perl -T
+#!/usr/bin/env -S perl -T
 #
 # vlogger - smarter logging for apache
 # steve j. kondik  <shade@chemlab.org>
