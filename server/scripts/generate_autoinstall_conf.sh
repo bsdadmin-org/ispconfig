@@ -66,12 +66,16 @@ echo ""
 echo "Reading current ISPConfig configuration..."
 
 # Source the config to get current values
-DB_HOST=$(grep -oP "(?<=\\\$conf\['db_host'\] = ')[^']*" "$SAMPLE_FILE" 2>/dev/null || echo "localhost")
-DB_PORT=$(grep -oP "(?<=\\\$conf\['db_port'\] = ')[^']*" "$SAMPLE_FILE" 2>/dev/null || echo "3306")
+# Value of $conf['<key>'] = '<value>' in config.inc.php (sed: grep -P is GNU only)
+conf_value() {
+    sed -n "s/^.*\$conf\['$1'\] = '\([^']*\)'.*\$/\1/p" "$SAMPLE_FILE" 2>/dev/null | head -n 1
+}
+DB_HOST=$(conf_value db_host); DB_HOST=${DB_HOST:-localhost}
+DB_PORT=$(conf_value db_port); DB_PORT=${DB_PORT:-3306}
 
 # Check for master/slave setup
-DBMASTER_HOST=$(grep -oP "(?<=\\\$conf\['dbmaster_host'\] = ')[^']*" "$SAMPLE_FILE" 2>/dev/null || echo "")
-DBMASTER_PORT=$(grep -oP "(?<=\\\$conf\['dbmaster_port'\] = ')[^']*" "$SAMPLE_FILE" 2>/dev/null || echo "3306")
+DBMASTER_HOST=$(conf_value dbmaster_host); DBMASTER_HOST=${DBMASTER_HOST:-}
+DBMASTER_PORT=$(conf_value dbmaster_port); DBMASTER_PORT=${DBMASTER_PORT:-3306}
 
 IS_MULTISERVER="n"
 if [ -n "$DBMASTER_HOST" ] && [ "$DBMASTER_HOST" != "$DB_HOST" ]; then
