@@ -257,6 +257,7 @@ class cron_plugin {
 					$log_wget_target = $log_root . '/cron_wget.log';
 				}
 
+				$cron_time = $cron_line;
 				$cron_line .= "\t{$this->parent_domain['system_user']}"; //* running as user
 				if($job['type'] == 'url') {
 					$trans = array(
@@ -325,6 +326,11 @@ class cron_plugin {
 					$cron_line .= "\t";
 					//if($job['type'] != 'chrooted' && substr($job['command'], 0, 1) != "/") $cron_line .= $this->parent_domain['document_root'].'/';
 					$cron_line .= $job['command'] . " " . $log_target;
+					//* FreeBSD: the host's cron runs a chrooted job as root through chroot(8), which changes to the website user (jail::cron_command())
+					if($job['type'] == 'chrooted' && $app->system->is_freebsd()) {
+						$app->uses('jail');
+						$cron_line = $cron_time . "\troot\t" . $app->jail->cron_command($this->parent_domain, $job['command'] . " " . $log_target);
+					}
 				}
 
 				// Check if the line with the replaced placeholders contains invalid chars
@@ -366,6 +372,15 @@ class cron_plugin {
 		}
 
 		$cron_file = $cron_config["crontab_dir"].'/ispc_chrooted_'.$this->parent_domain["system_user"];
+		if($app->system->is_freebsd()) {
+			//* FreeBSD: the chrooted jobs run in the chroot environment of the website (see cron_jail_plugin)
+			$chr_cron_content = str_replace("SHELL='/usr/sbin/jk_chrootsh'", "SHELL='/bin/sh'", $chr_cron_content);
+			$app->uses('jail');
+			if($chr_cmd_count > 0 && !$app->jail->exists($this->parent_domain['domain_id'])) {
+				$app->log('The chroot environment of '.$this->parent_domain['domain'].' does not exist, its chrooted cron jobs were not written.', LOGLEVEL_WARN);
+				$chr_cmd_count = 0;
+			}
+		}
 		if($chr_cmd_count > 0) {
 			$app->system->file_put_contents($cron_file, $chr_cron_content);
 			$app->log("Wrote Cron file $cron_file with content:\n$chr_cron_content", LOGLEVEL_DEBUG);
