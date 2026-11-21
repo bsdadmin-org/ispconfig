@@ -3219,6 +3219,48 @@ class system{
 	}
 
 	//* Interface of the default IPv4 route, null when there is none
+	/*
+	 * pf (FreeBSD): ISPConfig keeps its rules in anchors below "ispconfig" (ispconfig/firewall),
+	 * the admin's pf.conf only references them (the FreeBSD installer prints the lines).
+	 */
+	public function pf_firewall_anchor() {
+		return array('anchor' => 'ispconfig/firewall', 'file' => '/var/db/ispconfig/pf-firewall.conf');
+	}
+
+	/**
+	 * Writes the rules of a pf anchor to its file and loads them when pf is running.
+	 * A ruleset pf does not accept is not written: the pf.conf loads the file at boot.
+	 * @return bool false when pf refused the rules
+	 */
+	public function pf_load_anchor($anchor, $file, $rules) {
+		global $app;
+
+		if(!is_dir(dirname($file))) mkdir(dirname($file), 0755, true);
+		$this->exec_safe('pfctl -s info >/dev/null 2>&1');
+		$pf_loaded = ($this->last_exec_retcode() == 0);
+
+		$tmp = $file.'.new';
+		file_put_contents($tmp, $rules);
+		chmod($tmp, 0600);
+		if($pf_loaded) {
+			$this->exec_safe('pfctl -n -a ? -f ? 2>&1', $anchor, $tmp);
+			if($this->last_exec_retcode() != 0) {
+				$app->log('pf did not accept the rules for the anchor '.$anchor.', '.$file.' was not changed: '.implode(' ', (array)$this->last_exec_out()), LOGLEVEL_WARN);
+				unlink($tmp);
+				return false;
+			}
+		}
+		rename($tmp, $file);
+		if(!$pf_loaded) return true;
+
+		$this->exec_safe('pfctl -a ? -f ? 2>&1', $anchor, $file);
+		if($this->last_exec_retcode() != 0) {
+			$app->log('Loading the pf anchor '.$anchor.' failed: '.implode(' ', (array)$this->last_exec_out()), LOGLEVEL_WARN);
+			return false;
+		}
+		return true;
+	}
+
 	public function get_default_interface() {
 		if($this->is_freebsd()) {
 			//* route -n get default prints "interface: vtnet0"
