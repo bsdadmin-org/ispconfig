@@ -324,6 +324,7 @@ function updateDbAndIni() {
 	$tpl_ini_array['cron']['wget'] = $conf['cron']['wget'];
 	$tpl_ini_array['web']['security_level'] = 20;
 	$tpl_ini_array['web']['user'] = $conf['apache']['user'];
+	$tpl_ini_array['web']['apache_init_script'] = $conf['apache']['init_script'];
 	$tpl_ini_array['web']['group'] = $conf['apache']['group'];
 	$tpl_ini_array['web']['php_ini_path_apache'] = $conf['apache']['php_ini_path_apache'];
 	$tpl_ini_array['web']['php_ini_path_cgi'] = $conf['apache']['php_ini_path_cgi'];
