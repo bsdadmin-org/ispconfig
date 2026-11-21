@@ -138,6 +138,12 @@ $conf['getmail']['installed'] = false; // will be detected automatically during 
 $conf['getmail']['config_dir'] = '/usr/local/etc/getmail';
 $conf['getmail']['program'] = '/usr/local/bin/getmail';
 
+//* AWStats (www/awstats); the installer writes awstats.model.conf to conf_dir when the package is installed
+$conf['awstats']['conf_dir'] = '/usr/local/etc/awstats';
+$conf['awstats']['data_dir'] = '/var/db/awstats';
+$conf['awstats']['pl'] = '/usr/local/www/awstats/cgi-bin/awstats.pl';
+$conf['awstats']['buildstaticpages_pl'] = '/usr/local/www/awstats/tools/awstats_buildstaticpages.pl';
+
 //** Courier (not supported on FreeBSD)
 $conf['courier']['installed'] = false; // will be detected automatically during installation
 $conf['courier']['config_dir'] = '/usr/local/etc/courier';
