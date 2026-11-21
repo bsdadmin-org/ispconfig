@@ -84,6 +84,8 @@ class firewall_plugin {
 			}
 			if($server_config['firewall'] == 'ufw') {
 				$this->ufw_update($event_name, $data);
+			} elseif($server_config['firewall'] == 'pf') {
+				$this->pf_update($event_name, $data);
 			} else {
 				$this->bastille_update($event_name, $data);
 			}
@@ -102,6 +104,8 @@ class firewall_plugin {
 			}
 			if($server_config['firewall'] == 'ufw') {
 				$this->ufw_delete($event_name, $data);
+			} elseif($server_config['firewall'] == 'pf') {
+				$this->pf_delete($event_name, $data);
 			} else {
 				$this->bastille_delete($event_name, $data);
 			}
@@ -229,6 +233,57 @@ class firewall_plugin {
 		//* Remove the ports of the deleted record and stop the firewall, other rules are kept
 		$data['new'] = array('tcp_port' => '', 'udp_port' => '', 'active' => 'n');
 		return $this->ufw_update($event_name, $data);
+	}
+
+	/*
+	 * pf (FreeBSD): the rules go to the anchor ispconfig/firewall, which the pf.conf
+	 * evaluates through its line anchor "ispconfig/*" (the FreeBSD installer prints the hook lines).
+	 * The rules don't use quick: the hook belongs at the end of the filter rules,
+	 * quick rules of the admin's pf.conf take precedence. Like ufw (deny incoming,
+	 * allow outgoing), outgoing connections pass with state, so the anchor works
+	 * with a pf.conf that has no pass out rule of its own.
+	 */
+	private function pf_update($event_name, $data) {
+		global $app;
+
+		$app->uses('system');
+		if(!$app->system->is_installed('pfctl')) {
+			$app->log('pf is not available', LOGLEVEL_WARN);
+			return false;
+		}
+
+		$rules = "# ISPConfig firewall (System > Firewall), written by firewall_plugin.inc.php: changes are overwritten\n";
+		if(isset($data['new']['active']) && $data['new']['active'] == 'y') {
+			$ext_if = $app->system->get_default_interface();
+			if($ext_if == '') {
+				$app->log('Firewall: no interface with a default route, the pf rules were not changed.', LOGLEVEL_WARN);
+				return false;
+			}
+			$tcp_ports = $this->clean_ports($data['new']['tcp_port'], ', ');
+			$udp_ports = $this->clean_ports($data['new']['udp_port'], ', ');
+			$rules .= "# incoming connections on the interface with the default route only to these ports\n";
+			$rules .= 'block in on '.$ext_if." all\n";
+			//* without a pass out rule, outgoing packets pass without state and the replies (DNS answers to the
+			//* server's own resolver, mail it sends, updates) are blocked by "block in" (FreeBSD Handbook: block in all / pass out all keep state)
+			$rules .= "# outgoing connections of the server, with state: their replies come back in\n";
+			$rules .= 'pass out on '.$ext_if." all keep state\n";
+			$rules .= 'pass in on '.$ext_if." inet proto icmp all icmp-type { echoreq, unreach, timex, paramprob }\n";
+			$rules .= 'pass in on '.$ext_if." inet6 proto icmp6 all\n";
+			if($tcp_ports != '') $rules .= 'pass in on '.$ext_if.' proto tcp to port { '.$tcp_ports." }\n";
+			if($udp_ports != '') $rules .= 'pass in on '.$ext_if.' proto udp to port { '.$udp_ports." }\n";
+		}
+
+		$fw = $app->system->pf_firewall_anchor();
+		if($app->system->pf_load_anchor($fw['anchor'], $fw['file'], $rules)) {
+			$app->log('Firewall rules written to the pf anchor '.$fw['anchor'].(isset($data['new']['active']) && $data['new']['active'] == 'y' ? '' : ' (firewall inactive, no rules)'), LOGLEVEL_DEBUG);
+			return true;
+		}
+		return false;
+	}
+
+	private function pf_delete($event_name, $data) {
+		$data['new'] = array('active' => 'n');
+		return $this->pf_update($event_name, $data);
 	}
 
 	private function bastille_update($event_name, $data) {
