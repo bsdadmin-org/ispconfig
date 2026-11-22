@@ -100,6 +100,127 @@ class installer extends installer_base
 		$this->configure_awstats();
 		$this->configure_jails();
 		$this->check_pf_hooks();
+		$this->configure_resolver();
+	}
+
+	//* the command of the process that listens on 127.0.0.1:53 (UDP), '' when none does
+	private function loopback_dns_owner() {
+		$this->exec_safe('sockstat -4 -l -q -P udp -p 53 2>/dev/null');
+		foreach((array)$this->last_exec_out() as $line) {
+			$f = preg_split('/\s+/', trim($line));
+			if(isset($f[5]) && $f[5] == '127.0.0.1:53') return $f[1];
+		}
+		return '';
+	}
+
+	/*
+	 * local_unbound (FreeBSD base system) is the recursive resolver of the host on 127.0.0.1
+	 * and ::1 (libc, postfix, rspamd, the chroot environments of the websites). It resolves from
+	 * the root servers itself: RBLs refuse queries that come through public resolvers.
+	 * BIND only serves the zones of ISPConfig on the other addresses (configure_bind()).
+	 * Kept as it is: an unbound.conf that ISPConfig did not write, another resolver on
+	 * 127.0.0.1 and a name_servers setting of the admin in resolvconf.conf.
+	 */
+	private function configure_resolver() {
+		global $conf;
+
+		if(empty($conf['services']['mail']) && empty($conf['services']['dns']) && empty($conf['services']['web'])) return;
+		if(!is_executable('/usr/sbin/local-unbound')) {
+			swriteln('NOTE: local-unbound is missing (WITHOUT_UNBOUND?), configure a recursive resolver on 127.0.0.1 for rspamd and postfix.');
+			return;
+		}
+
+		$header = '# Written by ISPConfig';
+		$unbound_conf = '/var/unbound/unbound.conf';
+		$old = @file_get_contents($unbound_conf);
+		if($old !== false && strpos($old, $header) !== 0) {
+			swriteln('NOTE: '.$unbound_conf.' was not written by ISPConfig and is kept. ISPConfig expects a recursive resolver on 127.0.0.1.');
+			return;
+		}
+
+		$owner = $this->loopback_dns_owner();
+		if($owner == 'named' && is_file($conf['bind']['named_conf_path']) && strpos(file_get_contents($conf['bind']['named_conf_path']), 'listen-on { !127.0.0.1;') !== false) {
+			//* BIND was configured to leave the loopback addresses, it still listens with the old configuration
+			$this->exec_safe('service named reload 2>&1');
+			for($i = 0; $i < 10 && ($owner = $this->loopback_dns_owner()) == 'named'; $i++) sleep(1);
+		}
+		if($owner != '' && strpos($owner, 'local-unb') !== 0) {
+			swriteln('NOTE: '.$owner.' listens on 127.0.0.1:53, local_unbound is not configured. ISPConfig expects a recursive resolver there that does not serve the zones of ISPConfig.');
+			return;
+		}
+
+		$this->exec_safe('ifconfig lo0 inet6 2>/dev/null');
+		$has_v6 = strpos(implode("\n", (array)$this->last_exec_out()), 'inet6 ::1 ') !== false;
+
+		$content = $header.": recursive resolver of this host.\n"
+			."# BIND (if installed) only serves the zones of ISPConfig on the other addresses.\n"
+			."# Local additions (e.g. a stub-zone for a zone that is not delegated): /var/unbound/conf.d/*.conf\n"
+			."server:\n"
+			."\tusername: unbound\n"
+			."\tdirectory: /var/unbound\n"
+			."\tchroot: /var/unbound\n"
+			."\tpidfile: /var/run/local_unbound.pid\n"
+			."\tauto-trust-anchor-file: /var/unbound/root.key\n"
+			."\tso-sndbuf: 0\n"
+			."\thide-identity: yes\n"
+			."\thide-version: yes\n"
+			."\tinterface: 127.0.0.1\n"
+			.($has_v6 ? "\tinterface: ::1\n" : '')
+			."\n"
+			."remote-control:\n"
+			."\tcontrol-enable: yes\n"
+			."\tcontrol-interface: /var/run/local_unbound.ctl\n"
+			."\tcontrol-use-cert: no\n"
+			."\n"
+			."include: /var/unbound/conf.d/*.conf\n";
+		if(!is_dir('/var/unbound/conf.d')) mkdir('/var/unbound/conf.d', 0755, true);
+		if($old !== $content) {
+			wf($unbound_conf, $content);
+			chmod($unbound_conf, 0644);
+			ilog('Wrote '.$unbound_conf);
+		}
+
+		$this->enable_service('local_unbound');
+		$this->exec_safe('service local_unbound restart 2>&1');
+		foreach((array)$this->last_exec_out() as $line) ilog('local_unbound: '.$line);
+
+		//* resolv.conf only points to unbound when it answers
+		$ok = false;
+		for($i = 0; $i < 10 && !$ok; $i++) {
+			$this->exec_safe('drill @127.0.0.1 . SOA 2>/dev/null');
+			$ok = strpos(implode("\n", (array)$this->last_exec_out()), 'rcode: NOERROR') !== false;
+			if(!$ok) sleep(2);
+		}
+		if(!$ok) {
+			swriteln('WARNING: local_unbound does not answer on 127.0.0.1, /etc/resolv.conf was not changed. rspamd needs a recursive resolver on 127.0.0.1.');
+			return;
+		}
+
+		//* resolvconf(8) (DHCP, router advertisements) writes resolv.conf: only the local resolver, the search domains stay dynamic
+		$resolvconf_conf = '/etc/resolvconf.conf';
+		$rc = @file_get_contents($resolvconf_conf);
+		if($rc === false || !preg_match('/^\s*name_servers=/m', $rc)) {
+			wf($resolvconf_conf, ($rc === false ? '' : rtrim($rc)."\n")."# Added by ISPConfig: local_unbound is the resolver of this host\nname_servers=\"127.0.0.1\"\n");
+			ilog('Set name_servers=127.0.0.1 in '.$resolvconf_conf);
+		} elseif(!preg_match('/^\s*name_servers="?127\.0\.0\.1"?\s*$/m', $rc)) {
+			swriteln('NOTE: name_servers in '.$resolvconf_conf.' was kept; ISPConfig expects 127.0.0.1 (local_unbound).');
+		}
+		$this->exec_safe('resolvconf -u 2>&1');
+		$resolv = (string)@file_get_contents('/etc/resolv.conf');
+		if(!preg_match('/^nameserver\s+127\.0\.0\.1\s*$/m', $resolv)) {
+			//* no resolvconf data (static configuration): the other name servers are commented out
+			if(!is_file('/etc/resolv.conf~') && $resolv != '') copy('/etc/resolv.conf', '/etc/resolv.conf~');
+			$new = preg_replace('/^(nameserver\s)/m', '# $1', $resolv);
+			wf('/etc/resolv.conf', rtrim($new)."\nnameserver 127.0.0.1\n");
+			ilog('Pointed /etc/resolv.conf to 127.0.0.1');
+		}
+
+		//* the chroot environments copy the resolver setting of the host (see jail::resolv_conf())
+		$script = $conf['ispconfig_install_dir'].'/server/scripts/ispconfig_jails.php';
+		if(!empty($conf['services']['web']) && is_file($script)) {
+			$this->exec_safe('php -q ? resolv 2>&1', $script);
+			foreach((array)$this->last_exec_out() as $line) ilog('jails: '.$line);
+		}
 	}
 
 	/*
@@ -482,8 +603,26 @@ class installer extends installer_base
 			return;
 		}
 		$options = $m[0];
-		$new_options = preg_replace('/^(\s*)listen-on\s*\{\s*127\.0\.0\.1;\s*\};/m', '$1listen-on { any; };', $options);
+
+		/*
+		 * BIND only answers for the zones of ISPConfig: no recursion, and not on the loopback
+		 * addresses, where local_unbound is the resolver of the host (configure_resolver()).
+		 * A zone a client adds (e.g. gmail.com) is then never used by the server itself. The
+		 * package default (127.0.0.1) and the earlier "any" are replaced, other listen-on lines
+		 * of the admin are kept.
+		 */
+		$listen = 'listen-on { !127.0.0.1; any; };';
+		$listen_v6 = 'listen-on-v6 { !::1; any; };';
+		$new_options = preg_replace('/^(\s*)listen-on\s*\{\s*(127\.0\.0\.1|any);\s*\};/m', '${1}'.$listen, $options);
+		if(!preg_match('/^\s*listen-on\s*\{\s*!127\.0\.0\.1;/m', $new_options)) {
+			swriteln('NOTE: the listen-on line of '.$named_conf.' was kept. 127.0.0.1 must stay free for local_unbound: '.$listen);
+		}
+		if(preg_match('/^\s*listen-on-v6\s*\{/m', $new_options)) {
+			$new_options = preg_replace('/^(\s*)listen-on-v6\s*\{\s*(::1|any);\s*\};/m', '${1}'.$listen_v6, $new_options);
+		}
 		$add = '';
+		if(!preg_match('/^\s*listen-on-v6\s*\{/m', $new_options)) $add .= "\t".$listen_v6."\n";
+		if(!preg_match('/^\s*recursion\s/m', $new_options)) $add .= "\trecursion no;\n";
 		if(!preg_match('/^\s*version\s+"/m', $new_options)) $add .= "\tversion \"unknown\";\n";
 		if(!preg_match('/^\s*allow-transfer\s*\{/m', $new_options)) $add .= "\tallow-transfer { none; };\n";
 		if($add != '') $new_options = preg_replace('/^(options\s*\{[^\n]*\n)/', '${1}'.$add, $new_options, 1);
@@ -501,6 +640,40 @@ class installer extends installer_base
 		if($this->last_exec_retcode() != 0) {
 			swriteln('WARNING: named-checkconf '.$named_conf.': '.implode(' ', (array)$this->last_exec_out()));
 		}
+		$this->configure_netwait();
+	}
+
+	/*
+	 * named binds every address when it starts and can't bind one that comes later: it runs
+	 * as bind then, and on FreeBSD only root binds port 53 ("creating IPv6 interface ...
+	 * failed; interface ignored"). A static IPv6 address is tentative while DAD runs, and
+	 * when the link comes up late, named starts before it is usable and doesn't answer on
+	 * it until a restart. rc.d/netwait (base) waits for the link and the end of DAD before
+	 * NETWORKING. Set only for a static inet6 address of the default-route interface, and
+	 * not when the admin uses netwait already.
+	 */
+	private function configure_netwait() {
+		$this->exec_safe('sysrc -n netwait_enable 2>/dev/null');
+		$out = (array)$this->last_exec_out();
+		if(isset($out[0]) && strtoupper(trim($out[0])) == 'YES') return;
+
+		$if = '';
+		foreach(array('-4', '-6') as $family) {
+			$this->exec_safe('route ? -n get default 2>/dev/null', $family);
+			foreach((array)$this->last_exec_out() as $line) {
+				if(preg_match('/^\s*interface:\s*(\S+)$/', $line, $m)) $if = $m[1];
+			}
+			if($if != '') break;
+		}
+		if(!preg_match('/^[A-Za-z0-9_.]+$/', $if)) return;
+
+		$this->exec_safe('sysrc -n ? 2>/dev/null', 'ifconfig_'.$if.'_ipv6');
+		$ipv6 = implode(' ', (array)$this->last_exec_out());
+		if(!preg_match('/\binet6\s+[0-9A-Fa-f]*:[0-9A-Fa-f:]*/', $ipv6)) return;
+
+		$this->exec_safe('sysrc netwait_enable=YES ? netwait_dad=YES netwait_dad_timeout=10 2>&1', 'netwait_if='.$if);
+		ilog('netwait enabled for '.$if.' (static IPv6 address): named starts after DAD');
+		swriteln('Enabled rc.d/netwait for '.$if.': named starts once the static IPv6 address is usable.');
 	}
 
 	public function configure_postfix($options = '') {
