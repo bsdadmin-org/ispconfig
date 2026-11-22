@@ -120,6 +120,17 @@ class jail {
 		return @file_get_contents('/etc/resolv.conf');
 	}
 
+	//* rewrites resolv.conf of an existing environment (the resolver of the host changed)
+	public function update_resolv_conf($web) {
+		global $app;
+		$root = rtrim($web['document_root'], '/');
+		if(!$this->etc_ok($root)) return false;
+		$content = $this->resolv_conf();
+		if($content === false) return false;
+		if(@file_get_contents($root.'/etc/resolv.conf') === $content) return true;
+		return $app->system->file_put_contents($root.'/etc/resolv.conf', $content) !== false;
+	}
+
 	/*
 	 * The base template
 	 */
