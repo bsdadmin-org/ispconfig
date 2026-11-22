@@ -7,6 +7,7 @@
  *   php ispconfig_jails.php build    build a new base template for the running release
  *   php ispconfig_jails.php apply    rewrite all environments for the current template and remount them
  *   php ispconfig_jails.php status   list the environments and their shell users
+ *   php ispconfig_jails.php resolv   rewrite resolv.conf of all environments from the host's (the installer runs it)
  *
  * A template update: build, then apply.
  */
@@ -65,7 +66,13 @@ case 'status':
 	}
 	break;
 
+case 'resolv':
+	foreach(jail_webs() as $web) {
+		echo $web['domain'].': '.($app->jail->update_resolv_conf($web) ? 'resolv.conf ok' : 'FAILED, see the ISPConfig log')."\n";
+	}
+	break;
+
 default:
-	echo "Usage: php ".basename(__FILE__)." build|apply|status\n";
+	echo "Usage: php ".basename(__FILE__)." build|apply|status|resolv\n";
 	exit(2);
 }
