@@ -112,13 +112,16 @@ class installer_base extends stdClass {
 		} elseif(file_exists('/etc/gentoo-release')) {
 			//* Gentoo
 			exec('emerge rsync 2>&1', $ret, $val);
+		} elseif(PHP_OS_FAMILY == 'BSD') {
+			//* FreeBSD
+			exec('env ASSUME_ALWAYS_YES=yes pkg install -y rsync 2>&1', $ret, $val);
 		}
 
 		if($val == 0 && is_installed('rsync')) {
 			swriteln('rsync installed successfully.');
 			return true;
 		} else {
-			$this->warning('Could not install rsync automatically. Please install rsync manually: apt-get install rsync (Debian/Ubuntu) or yum install rsync (RHEL/CentOS)');
+			$this->warning('Could not install rsync automatically. Please install rsync manually: apt-get install rsync (Debian/Ubuntu), yum install rsync (RHEL/CentOS) or pkg install rsync (FreeBSD)');
 			return false;
 		}
 	}
@@ -3769,7 +3772,12 @@ class installer_base extends stdClass {
 			}
 
 			// Check http port 80 status (open when any IP listens on port 80) as it cannot be determined at post hook stage
-			$port80_status = exec('netstat -tln | awk \'BEGIN{open=0} $6 == "LISTEN" && $4~/:80$/{open=1} END{if (open>0) print "open"; else print "close";}\'');
+			if(PHP_OS_FAMILY == 'BSD') {
+				//* FreeBSD's netstat has no -t: sockstat lists the listening sockets on port 80
+				$port80_status = intval(exec('sockstat -46 -l -q -p 80 | wc -l')) > 0 ? 'open' : 'close';
+			} else {
+				$port80_status = exec('netstat -tln | awk \'BEGIN{open=0} $6 == "LISTEN" && $4~/:80$/{open=1} END{if (open>0) print "open"; else print "close";}\'');
+			}
 
 			// Set pre-, post- and renew hook (acme.sh and certbot use the same arguments)
 			$pre_hook = '--pre-hook "letsencrypt_pre_hook.sh"';
