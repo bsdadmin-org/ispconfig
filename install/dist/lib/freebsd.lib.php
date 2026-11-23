@@ -152,6 +152,41 @@ class installer extends installer_base
 	}
 
 	/*
+	 * Starter client templates and directive snippets (tpl/freebsd/panel_starter.inc.php),
+	 * called by install.php on a fresh install, not by update.php. Each table is
+	 * only filled when it is empty, so nothing of the admin's is changed. The
+	 * rows belong to the admin (sys_userid 1), as if created in the panel.
+	 */
+	public function add_panel_starter() {
+		global $conf;
+
+		if(empty($conf['services']['web']) || !is_object($this->dbmaster)) return;
+		$file = 'dist/tpl/freebsd/panel_starter.inc.php';
+		if(!is_file($file)) return;
+
+		$server_id = intval($conf['server_id']);
+		$services = array();
+		foreach(array('web', 'mail', 'dns', 'db') as $s) $services[$s] = !empty($conf['services'][$s]);
+		$web_server = !empty($conf['nginx']['installed']) ? 'nginx' : 'apache';
+		$ftp = !empty($conf['pureftpd']['installed']);
+		$starter = include $file;
+
+		$owner = array('sys_userid' => 1, 'sys_groupid' => 1, 'sys_perm_user' => 'riud', 'sys_perm_group' => 'riud', 'sys_perm_other' => '');
+		foreach($starter as $table => $rows) {
+			$rec = $this->dbmaster->queryOneRecord('SELECT COUNT(*) AS cnt FROM ??', $table);
+			if(!is_array($rec) || $rec['cnt'] > 0) continue;
+			foreach($rows as $row) {
+				$row = array_merge($owner, $row);
+				$sql = 'INSERT INTO ?? ('.implode(', ', array_fill(0, count($row), '??')).') VALUES ('.implode(', ', array_fill(0, count($row), '?')).')';
+				$params = array_merge(array($sql, $table), array_keys($row), array_values($row));
+				call_user_func_array(array($this->dbmaster, 'query'), $params);
+			}
+			swriteln('Added '.count($rows).' starter '.($table == 'client_template' ? 'client templates' : 'directive snippets').' to the panel');
+			ilog('Added '.count($rows).' rows to '.$table.' from '.$file);
+		}
+	}
+
+	/*
 	 * SFTP for the website shell users that are not jailed: on FreeBSD they
 	 * never get a shell on the host. They are members of the group ispcsftp,
 	 * their home in the user database is the shell user directory (owned by
