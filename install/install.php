@@ -682,6 +682,9 @@ $inst->install_crontab();
 //* System setup of the distribution (nothing unless the dist installer adds it)
 $inst->configure_dist();
 
+//* Starter panel data of the distribution (client templates, directive snippets), fresh installs only
+if(method_exists($inst, 'add_panel_starter')) $inst->add_panel_starter();
+
 swriteln('Detect IP addresses');
 $inst->detect_ips();
 
