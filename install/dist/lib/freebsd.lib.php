@@ -63,7 +63,8 @@ class installer extends installer_base
 		 * ports put it. Set it for this process, and in a drop-in file that
 		 * php-fpm and the php CLI (server.sh, cron.sh) read from /usr/local/etc/php/.
 		 */
-		$socket = $conf['mysql']['socket'];
+		$socket = $this->mysql_socket();
+		$conf['mysql']['socket'] = $socket;
 		if($socket != '') {
 			ini_set('mysqli.default_socket', $socket);
 			ini_set('pdo_mysql.default_socket', $socket);
@@ -80,6 +81,74 @@ class installer extends installer_base
 				}
 			}
 		}
+	}
+
+	/*
+	 * The socket of the local MySQL or MariaDB server, as mysqld reports it.
+	 * The MySQL package puts it in /tmp. The chroot environments of the websites mount the directory
+	 * of the socket, so a socket in a world-writable directory is moved to
+	 * $conf['mysql']['socket'] (/var/run/mysql/mysql.sock, where MariaDB has
+	 * it): the socket lines of the my.cnf files are changed (a backup is kept
+	 * as <file>~) and a running server is restarted.
+	 */
+	private function mysql_socket() {
+		global $conf;
+
+		$want = $conf['mysql']['socket'];
+		$mysqld = '/usr/local/libexec/mysqld';
+		if($want == '' || !is_executable($mysqld)) return $want;	// no local server
+
+		$this->exec_safe('? --verbose --help 2>/dev/null', $mysqld);
+		$out = (array)$this->last_exec_out();
+		$socket = '';
+		$files = array();
+		foreach($out as $i => $line) {
+			if(preg_match('/^socket\s+(\/\S+)$/', $line, $m)) $socket = $m[1];
+			if(strpos($line, 'Default options are read from') === 0 && isset($out[$i + 1])) {
+				foreach(preg_split('/\s+/', trim($out[$i + 1])) as $f) if(substr($f, 0, 1) == '/' && is_file($f)) $files[] = $f;
+			}
+		}
+		if($socket == '' || $socket == $want) return $want;
+		$dir = dirname($socket);
+		if(!is_dir($dir) || !(fileperms($dir) & 0002)) return $socket;	// the admin's location, not world-writable
+
+		swriteln('Moving the MySQL socket from '.$socket.' to '.$want.' (the chroot environments of the websites mount its directory)');
+		$changed = false;
+		foreach($files as $f) {
+			$content = file_get_contents($f);
+			$new = preg_replace('/^(\s*socket\s*=\s*)'.preg_quote($socket, '/').'(\s*(#.*)?)$/m', '${1}'.$want.'${2}', $content);
+			if($new !== null && $new != $content) {
+				copy($f, $f.'~');
+				wf($f, $new);
+				ilog('Changed the socket in '.$f.' to '.$want);
+				$changed = true;
+			}
+		}
+		if(!$changed) {
+			//* the compiled default: set it in the server's main my.cnf
+			$f = '/usr/local/etc/mysql/my.cnf';
+			if(is_file($f)) copy($f, $f.'~');
+			if(!is_dir(dirname($f))) mkdir(dirname($f), 0755, true);
+			$content = is_file($f) ? rtrim(file_get_contents($f))."\n\n" : '';
+			wf($f, $content."# Written by the ISPConfig installer: the socket out of ".$dir."\n[client]\nsocket = ".$want."\n\n[mysqld]\nsocket = ".$want."\n");
+			chmod($f, 0644);
+			ilog('Added the socket '.$want.' to '.$f);
+		}
+
+		$rundir = dirname($want);
+		if(!is_dir($rundir)) mkdir($rundir, 0755, true);
+		if(is_user('mysql')) {
+			chown($rundir, 'mysql');
+			chgrp($rundir, 'mysql');
+		}
+
+		$this->exec_safe('service mysql-server onestatus >/dev/null 2>&1');
+		if($this->last_exec_retcode() == 0) {
+			$this->exec_safe('service mysql-server onerestart 2>&1');
+			for($i = 0; $i < 30 && !file_exists($want); $i++) sleep(1);
+			if(!file_exists($want)) swriteln('WARNING: MySQL did not create its socket '.$want.' after the restart, see its error log in /var/db/mysql');
+		}
+		return $want;
 	}
 
 	/*
