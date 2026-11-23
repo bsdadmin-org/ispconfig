@@ -35,8 +35,9 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  * - The environment is the document root of the website. The userland (/bin /lib
  *   /libexec /sbin /usr, with the packages) is mounted read-only and without setuid
  *   with nullfs from a shared base template; etc/, var/ and root/ in the document
- *   root belong to root. devfs (ruleset 4, as in a jail) and the MariaDB socket
- *   directory (read-only) are mounted too. The mounts are listed in <state_dir>/ispc_web<id>.fstab and
+ *   root belong to root. devfs (ruleset 4, as in a jail) and the directory of the
+ *   MySQL or MariaDB socket (read-only, never a world-writable one such as /tmp)
+ *   are mounted too. The mounts are listed in <state_dir>/ispc_web<id>.fstab and
  *   mounted at boot by rc.d/ispconfig_chroot, before sshd and cron start.
  * - Shell users log in to the host's sshd on port 22: sshd chroots the group
  *   ispcjail to <ssh_chroot_dir>/<user>, a symlink of root to the document root,
@@ -64,7 +65,7 @@ class jail {
 			'base_dir' => '/var/db/ispconfig/jailbase',
 			'base_dataset' => '',
 			'download_url' => 'https://download.freebsd.org/releases',
-			'packages' => 'bash git nano rsync php85 php85-extensions php85-mysqli php85-pdo_mysql php85-curl php85-mbstring php85-zip php85-gd php85-intl php85-composer mariadb114-client',
+			'packages' => 'bash git nano rsync php85 php85-extensions php85-mysqli php85-pdo_mysql php85-curl php85-mbstring php85-zip php85-gd php85-intl php85-composer {db_client}',
 			'state_dir' => '/var/db/ispconfig/chroot',
 			'ssh_chroot_dir' => '/var/db/ispconfig/sshchroot'
 		);
@@ -158,7 +159,8 @@ class jail {
 	/*
 	 * Builds a new base template for the running release: base.txz (checked
 	 * against MANIFEST), freebsd-update to the running patch level, the packages,
-	 * php.ini and the MariaDB socket for PHP. The dataset is set read-only and
+	 * php.ini and the MySQL socket for PHP. {db_client} in the packages is the
+ * MySQL or MariaDB client package installed on the host. The dataset is set read-only and
 	 * becomes the current template. Returns the path or false.
 	 */
 	public function build_base($log_callback = null) {
@@ -239,7 +241,7 @@ class jail {
 		}
 
 		//* packages
-		$packages = preg_split('/[\s,]+/', trim($config['packages']), -1, PREG_SPLIT_NO_EMPTY);
+		$packages = preg_split('/[\s,]+/', trim(str_replace('{db_client}', $this->db_client_package(), $config['packages'])), -1, PREG_SPLIT_NO_EMPTY);
 		if(!empty($packages)) {
 			$say('installing packages: '.implode(' ', $packages));
 			$args = array_merge(array('ASSUME_ALWAYS_YES=yes pkg -r ? install -y'.str_repeat(' ?', count($packages)).' 2>&1', $path), $packages);
@@ -247,12 +249,19 @@ class jail {
 			if($app->system->last_exec_retcode() != 0) return $this->build_failed($dataset, $fail('pkg install: '.implode(' ', array_slice((array)$app->system->last_exec_out(), -5))));
 		}
 
-		//* PHP: php.ini and the MariaDB socket, like on the host
+		//* PHP: php.ini and the MySQL socket, like on the host
 		if(is_file($path.'/usr/local/etc/php.ini-production') && !is_file($path.'/usr/local/etc/php.ini')) {
 			copy($path.'/usr/local/etc/php.ini-production', $path.'/usr/local/etc/php.ini');
 		}
 		if(is_file('/usr/local/etc/php/ispconfig.ini') && is_dir($path.'/usr/local/etc/php')) {
 			copy('/usr/local/etc/php/ispconfig.ini', $path.'/usr/local/etc/php/ispconfig.ini');
+		}
+		//* the mysql client: the MySQL client package has /tmp/mysql.sock compiled in
+		$socket = ini_get('mysqli.default_socket');
+		if($socket != '' && is_dir($path.'/usr/local/bin') && !is_file($path.'/usr/local/etc/mysql/my.cnf')) {
+			if(!is_dir($path.'/usr/local/etc/mysql')) mkdir($path.'/usr/local/etc/mysql', 0755, true);
+			file_put_contents($path.'/usr/local/etc/mysql/my.cnf', "# Written by ISPConfig: the socket of the host's server, mounted into the chroot environments\n[client]\nsocket = ".$socket."\n");
+			chmod($path.'/usr/local/etc/mysql/my.cnf', 0644);
 		}
 		//* the shells of the template, the environments get a copy of its etc/
 		foreach(array('/usr/local/bin/bash') as $shell) {
@@ -282,12 +291,25 @@ class jail {
 		return array('bin', 'lib', 'libexec', 'sbin', 'usr', 'dev');
 	}
 
-	//* MariaDB socket directory (the mysqli default socket of PHP, see /usr/local/etc/php/ispconfig.ini)
+	/*
+	 * Directory of the MySQL socket (the mysqli default socket of PHP, see
+	 * /usr/local/etc/php/ispconfig.ini). Never a world-writable directory such
+	 * as /tmp: the users would see the files of everyone in it.
+	 */
 	private function db_socket_dir() {
 		$socket = ini_get('mysqli.default_socket');
 		if($socket == '') return false;
 		$dir = dirname($socket);
-		return is_dir($dir) ? $dir : false;
+		if(!is_dir($dir) || is_link($dir) || (fileperms($dir) & 0002)) return false;
+		return $dir;
+	}
+
+	//* The MySQL or MariaDB client package of the host (e.g. mysql84-client), '' if none
+	private function db_client_package() {
+		global $app;
+		$app->system->exec_safe('pkg query -x ? ? 2>/dev/null', '%n', '^(mysql|mariadb)[0-9]+-client$');
+		$out = (array)$app->system->last_exec_out();
+		return ($app->system->last_exec_retcode() == 0 && isset($out[0]) && preg_match('/^[a-z0-9]+-client$/', $out[0])) ? $out[0] : '';
 	}
 
 	/*
@@ -349,7 +371,7 @@ class jail {
 		$this->pw($root, 'usershow ? >/dev/null 2>&1', $web['system_user']);
 		if($app->system->last_exec_retcode() != 0) $this->pw($root, 'useradd ? -u ? -g ? -d / -s /usr/sbin/nologin', $web['system_user'], $uid, $gid);
 
-		//* mounts: the template read-only and without setuid, devfs as in a jail, the MariaDB socket directory read-only
+		//* mounts: the template read-only and without setuid, devfs as in a jail, the database socket directory read-only
 		$fstab = '';
 		foreach(array('bin', 'lib', 'libexec', 'sbin', 'usr') as $dir) {
 			$fstab .= $base.'/'.$dir.' '.$root.'/'.$dir." nullfs ro,nosuid 0 0\n";
