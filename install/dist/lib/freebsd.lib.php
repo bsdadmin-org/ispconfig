@@ -205,6 +205,28 @@ class installer extends installer_base
 		$this->configure_jails();
 		$this->check_pf_hooks();
 		$this->configure_resolver();
+		$this->configure_panel_path();
+	}
+
+	/*
+	 * php-fpm starts the pools without environment (clear_env), so the panel has no PATH.
+	 * The which(1) of FreeBSD only searches PATH (the one of Linux is a shell script and
+	 * falls back to the shell's default), and the panel's checks for commands such as the
+	 * backup compressors (system::is_installed()) would find nothing. The pools of the
+	 * panel and the apps vhost get the PATH of the packages and the base system.
+	 */
+	private function configure_panel_path() {
+		global $conf;
+		$line = 'env[PATH] = /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+		$changed = false;
+		foreach(array('ispconfig', 'apps') as $pool) {
+			$file = $conf['nginx']['php_fpm_pool_dir'].'/'.$pool.'.conf';
+			$content = @file_get_contents($file);
+			if($content === false || preg_match('/^\s*env\[PATH\]\s*=/m', $content)) continue;
+			wf($file, rtrim($content, "\n")."\n\n; added by ISPConfig: the pool has no environment (clear_env)\n".$line."\n");
+			$changed = true;
+		}
+		if($changed) $this->exec_safe('service ? onestatus >/dev/null 2>&1 && service ? onereload 2>&1', $conf['nginx']['php_fpm_init_script'], $conf['nginx']['php_fpm_init_script']);
 	}
 
 	//* the command of the process that listens on 127.0.0.1:53 (UDP), '' when none does
