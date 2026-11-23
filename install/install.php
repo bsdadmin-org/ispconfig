@@ -351,7 +351,9 @@ if(!$conf['apache']['installed'] && !$conf['nginx']['installed']) {
 
 //* Configure Webserver - Apache or nginx
 if($conf['apache']['installed'] == true && $conf['nginx']['installed'] == true) {
-	$http_server_to_use = $inst->simple_query('Apache and nginx detected. Select server to use for ISPConfig:', array('apache', 'nginx'), 'apache','http_server');
+	//* FreeBSD: nginx is the default web server of the port
+	$http_server_default = ($dist['baseid'] == 'freebsd') ? 'nginx' : 'apache';
+	$http_server_to_use = $inst->simple_query('Apache and nginx detected. Select server to use for ISPConfig:', array('apache', 'nginx'), $http_server_default,'http_server');
 	if($http_server_to_use == 'apache'){
 		$conf['nginx']['installed'] = false;
 		$conf['services']['file'] = true;
