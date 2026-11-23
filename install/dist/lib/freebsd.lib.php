@@ -310,6 +310,47 @@ class installer extends installer_base
 			$this->enable_service('redis');
 			$this->exec_safe('service redis status >/dev/null 2>&1 || service redis start 2>&1');
 		}
+		$this->configure_clamav();
+	}
+
+	/*
+	 * ClamAV for the antivirus module of rspamd. Debian's packages start freshclam
+	 * and clamd; the FreeBSD package enables neither, and clamd listens on
+	 * clamd.sock (LocalSocket in clamd.conf), not on Debian's clamd.ctl that the
+	 * rspamd template has. clamd doesn't start before freshclam has fetched the
+	 * signatures once.
+	 */
+	private function configure_clamav() {
+		global $conf;
+
+		if(empty($conf['clamav']['installed']) || !is_file('/usr/local/etc/rc.d/clamav_clamd')) return;
+
+		$socket = '/var/run/clamav/clamd.sock';
+		$clamd_conf = '/usr/local/etc/clamd.conf';
+		if(is_file($clamd_conf) && preg_match('/^LocalSocket[ \t]+(\/\S+)/m', file_get_contents($clamd_conf), $m)) $socket = $m[1];
+		$antivirus = $conf['rspamd']['config_dir'].'/local.d/antivirus.conf';
+		if(is_file($antivirus)) {
+			$content = file_get_contents($antivirus);
+			$new = str_replace('"/var/run/clamav/clamd.ctl"', '"'.$socket.'"', $content);
+			if($new != $content) {
+				wf($antivirus, $new);
+				ilog('rspamd antivirus: clamd socket '.$socket);
+			}
+		}
+
+		$this->enable_service('clamav_freshclam');
+		$this->enable_service('clamav_clamd');
+		$have_db = function() { return is_file('/var/db/clamav/main.cvd') || is_file('/var/db/clamav/main.cld'); };
+		if(!$have_db()) {
+			swriteln('Downloading the ClamAV signatures (freshclam), this can take a few minutes ...');
+			$this->exec_safe('freshclam --quiet 2>&1');
+		}
+		$this->exec_safe('service clamav_freshclam onestatus >/dev/null 2>&1 || service clamav_freshclam onestart 2>&1');
+		if($have_db()) {
+			$this->exec_safe('service clamav_clamd onerestart 2>&1');
+		} else {
+			swriteln('WARNING: freshclam could not download the ClamAV signatures yet, clamd is not running. freshclam keeps trying; then run: service clamav_clamd start');
+		}
 	}
 
 	/*
