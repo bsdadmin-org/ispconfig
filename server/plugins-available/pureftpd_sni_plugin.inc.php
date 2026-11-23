@@ -53,6 +53,8 @@ class pureftpd_sni_plugin {
 		$key_file = $cert_paths['key'];
 		$crt_file = $cert_paths['crt'];
 		$pem_file = '/etc/ssl/private/'.$domain.'.pem';
+		//* the installer creates the directory with the TLS setup of pure-ftpd; without it (e.g. no FTP server) there is nothing to write
+		if(!is_dir(dirname($pem_file))) return;
 
 		if(@file_exists($key_file) && @file_exists($crt_file)) {
 			$content = file_get_contents($crt_file) . "\n" . file_get_contents($key_file);
