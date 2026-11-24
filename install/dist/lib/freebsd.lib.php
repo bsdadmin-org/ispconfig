@@ -410,6 +410,7 @@ class installer extends installer_base
 		if(empty($conf['services']['web'])) return;
 		$script = $conf['ispconfig_install_dir'].'/server/scripts/ispconfig_jails.php';
 		if(!is_file($script)) return;
+		$this->configure_jailkit_settings($script);
 
 		$this->exec_safe('php -q ? status 2>&1', $script);
 		$out = (array)$this->last_exec_out();
@@ -421,6 +422,53 @@ class installer extends installer_base
 				swriteln('WARNING: the jail template could not be built, see '.$conf['ispconfig_log_dir'].'/install.log. Jailed shell users and cron jobs need it: php '.$script.' build');
 			}
 		}
+	}
+
+	/*
+	 * System > Server Config > Jailkit on FreeBSD: "Jailkit chrooted applications" is the
+	 * package list of the template of the chroot environments (jail.inc.php). An empty list
+	 * gets the default (with the MySQL or MariaDB client of the host). The jk_init sections
+	 * and the cron programs have no counterpart: the upstream (Linux) defaults are replaced
+	 * by "not used on FreeBSD". Values the admin changed are kept. update.php keeps the old
+	 * values of the server config, so this also corrects existing installs.
+	 */
+	private function configure_jailkit_settings($script) {
+		global $conf;
+
+		$rec = $this->db->queryOneRecord("SELECT config FROM ?? WHERE server_id = ?", $conf['mysql']['database'].'.server', $conf['server_id']);
+		if(!is_array($rec)) return;
+		$ini = ini_to_array(stripslashes($rec['config']));
+		if(!is_array($ini)) return;
+		$upstream = ini_to_array(rf('tpl/server.ini.master'));
+		$not_used = 'not used on FreeBSD';
+		$changed = false;
+
+		$programs = isset($ini['jailkit']['jailkit_chroot_app_programs']) ? trim($ini['jailkit']['jailkit_chroot_app_programs']) : '';
+		if($programs == '' || $programs == trim($upstream['jailkit']['jailkit_chroot_app_programs'])) {
+			$this->exec_safe('php -q ? packages 2>/dev/null', $script);
+			$out = (array)$this->last_exec_out();
+			if($this->last_exec_retcode() == 0 && isset($out[0]) && preg_match('/^[A-Za-z0-9._+\/ -]+$/', trim($out[0]))) {
+				$ini['jailkit']['jailkit_chroot_app_programs'] = trim($out[0]);
+				$changed = true;
+			}
+		}
+		foreach(array('jailkit_chroot_app_sections', 'jailkit_chroot_cron_programs') as $key) {
+			$value = isset($ini['jailkit'][$key]) ? trim($ini['jailkit'][$key]) : '';
+			if($value == '' || $value == trim($upstream['jailkit'][$key])) {
+				if($value != $not_used) {
+					$ini['jailkit'][$key] = $not_used;
+					$changed = true;
+				}
+			}
+		}
+		if(!$changed) return;
+
+		$new_ini = array_to_ini($ini);
+		$this->db->query("UPDATE ?? SET config = ? WHERE server_id = ?", $conf['mysql']['database'].'.server', $new_ini, $conf['server_id']);
+		if(isset($this->dbmaster) && $this->db->dbHost != $this->dbmaster->dbHost) {
+			$this->dbmaster->query("UPDATE ?? SET config = ? WHERE server_id = ?", $conf['mysql']['master_database'].'.server', $new_ini, $conf['server_id']);
+		}
+		ilog('Jailkit settings of the server config set for FreeBSD: '.$ini['jailkit']['jailkit_chroot_app_programs']);
 	}
 
 	/*
