@@ -7,6 +7,9 @@
  *   php ispconfig_jails.php build    build a new base template for the running release
  *   php ispconfig_jails.php apply    rewrite all environments for the current template and remount them
  *   php ispconfig_jails.php status   list the environments and their shell users
+ *   php ispconfig_jails.php packages print the default package list of the template (the installer puts it in the panel)
+ *   php ispconfig_jails.php sync     install/remove packages of the template now as listed in the panel
+ *                                    (System > Server Config > Jailkit; the cron job does it every 5 minutes)
  *   php ispconfig_jails.php resolv   rewrite resolv.conf of all environments from the host's (the installer runs it)
  *
  * A template update: build, then apply.
@@ -28,16 +31,8 @@ if(!$app->system->is_freebsd()) die("The chroot environments of this script are 
 $command = isset($argv[1]) ? $argv[1] : '';
 
 function jail_webs() {
-	global $app, $conf;
-	$config = $app->jail->config();
-	$webs = array();
-	foreach((array)glob($config['state_dir'].'/'.jail::PREFIX.'*.fstab') as $file) {
-		if(!preg_match('/'.jail::PREFIX.'(\d+)\.fstab$/', $file, $m)) continue;
-		$web = $app->jail->web(intval($m[1]));
-		if(is_array($web)) $webs[] = $web;
-		else echo "No website with id ".$m[1]." for ".$file."\n";
-	}
-	return $webs;
+	global $app;
+	return $app->jail->environments();
 }
 
 switch($command) {
@@ -66,6 +61,16 @@ case 'status':
 	}
 	break;
 
+case 'packages':
+	//* the default package list of the template, for the panel (System > Server Config > Jailkit)
+	echo implode(' ', $app->jail->packages(jail::DEFAULT_PACKAGES))."\n";
+	break;
+
+case 'sync':
+	if(!$app->jail->sync_packages(function($msg) { echo $msg."\n"; })) exit(1);
+	echo "The packages of the template match the list.\n";
+	break;
+
 case 'resolv':
 	foreach(jail_webs() as $web) {
 		echo $web['domain'].': '.($app->jail->update_resolv_conf($web) ? 'resolv.conf ok' : 'FAILED, see the ISPConfig log')."\n";
@@ -73,6 +78,6 @@ case 'resolv':
 	break;
 
 default:
-	echo "Usage: php ".basename(__FILE__)." build|apply|status|resolv\n";
+	echo "Usage: php ".basename(__FILE__)." build|apply|status|packages|sync|resolv\n";
 	exit(2);
 }

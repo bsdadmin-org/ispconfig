@@ -47,17 +47,24 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *   jailkit on Linux.
  *
  * Settings (defaults below) can be changed in conf-custom/jail.ini, section [jail].
+ * The packages of the template are "Jailkit chrooted applications" (System > Server
+ * Config > Jailkit) when it is set; the maintenance cron job (600-jailkit_maintenance)
+ * installs and removes packages in the template when the list changes.
  */
 
 class jail {
 
 	const PREFIX = 'ispc_web';
 	const RC_SCRIPT = '/usr/local/etc/rc.d/ispconfig_chroot';
+	//* {php}: the PHP package of the host (e.g. php85); {db_client}: its MySQL or MariaDB client package
+	const DEFAULT_PACKAGES = 'bash git nano rsync {php} {php}-extensions {php}-mysqli {php}-pdo_mysql {php}-curl {php}-mbstring {php}-zip {php}-gd {php}-intl {php}-composer {db_client}';
+	//* the value of the jailkit settings that have no counterpart on FreeBSD
+	const NOT_USED = 'not used on FreeBSD';
 
 	private $config = null;
 
 	public function config() {
-		global $conf;
+		global $app, $conf;
 
 		if($this->config !== null) return $this->config;
 
@@ -65,7 +72,7 @@ class jail {
 			'base_dir' => '/var/db/ispconfig/jailbase',
 			'base_dataset' => '',
 			'download_url' => 'https://download.freebsd.org/releases',
-			'packages' => 'bash git nano rsync php85 php85-extensions php85-mysqli php85-pdo_mysql php85-curl php85-mbstring php85-zip php85-gd php85-intl php85-composer {db_client}',
+			'packages' => self::DEFAULT_PACKAGES,
 			'state_dir' => '/var/db/ispconfig/chroot',
 			'ssh_chroot_dir' => '/var/db/ispconfig/sshchroot'
 		);
@@ -78,6 +85,11 @@ class jail {
 				}
 			}
 		}
+		//* the package list of the panel (System > Server Config > Jailkit) comes before conf-custom/jail.ini
+		$app->uses('getconf');
+		$jailkit = $app->getconf->get_server_config($conf['server_id'], 'jailkit');
+		$programs = (is_array($jailkit) && isset($jailkit['jailkit_chroot_app_programs'])) ? trim($jailkit['jailkit_chroot_app_programs']) : '';
+		if($programs != '' && $programs != self::NOT_USED) $this->config['packages'] = $programs;
 		return $this->config;
 	}
 
@@ -154,6 +166,16 @@ class jail {
 		if(empty($datasets)) return false;
 		$pool = explode('/', $datasets[0])[0];
 		return $pool.'/ispconfig/jailbase';
+	}
+
+	//* the packages of the template, {php} and {db_client} replaced
+	public function packages($list = null) {
+		$config = $this->config();
+		if($list === null) $list = $config['packages'];
+		//* the PHP of the server runs this code: its version names the packages (php85 for PHP 8.5)
+		$list = str_replace(array('{php}', '{db_client}'), array('php'.PHP_MAJOR_VERSION.PHP_MINOR_VERSION, $this->db_client_package()), $list);
+		$packages = preg_split('/[\s,]+/', trim($list), -1, PREG_SPLIT_NO_EMPTY);
+		return array_values(array_unique(array_filter($packages, function($p) { return preg_match('/^[A-Za-z0-9][A-Za-z0-9._+\/-]*$/', $p); })));
 	}
 
 	/*
@@ -241,7 +263,7 @@ class jail {
 		}
 
 		//* packages
-		$packages = preg_split('/[\s,]+/', trim(str_replace('{db_client}', $this->db_client_package(), $config['packages'])), -1, PREG_SPLIT_NO_EMPTY);
+		$packages = $this->packages();
 		if(!empty($packages)) {
 			$say('installing packages: '.implode(' ', $packages));
 			$args = array_merge(array('ASSUME_ALWAYS_YES=yes pkg -r ? install -y'.str_repeat(' ?', count($packages)).' 2>&1', $path), $packages);
@@ -249,6 +271,17 @@ class jail {
 			if($app->system->last_exec_retcode() != 0) return $this->build_failed($dataset, $fail('pkg install: '.implode(' ', array_slice((array)$app->system->last_exec_out(), -5))));
 		}
 
+		$this->configure_template($path);
+
+		$app->system->exec_safe('zfs set readonly=on ? 2>&1', $dataset);
+		$app->system->exec_safe('zfs snapshot ? 2>&1', $dataset.'@built');
+		file_put_contents($config['base_dir'].'/current', $name."\n");
+		$say('template '.$path.' is ready');
+		return $path;
+	}
+
+	//* php.ini, the MySQL socket and the shells of the template, after packages were installed
+	private function configure_template($path) {
 		//* PHP: php.ini and the MySQL socket, like on the host
 		if(is_file($path.'/usr/local/etc/php.ini-production') && !is_file($path.'/usr/local/etc/php.ini')) {
 			copy($path.'/usr/local/etc/php.ini-production', $path.'/usr/local/etc/php.ini');
@@ -268,12 +301,6 @@ class jail {
 			$shells = @file_get_contents($path.'/etc/shells');
 			if(is_file($path.$shell) && $shells !== false && strpos($shells, $shell."\n") === false) file_put_contents($path.'/etc/shells', $shells.$shell."\n");
 		}
-
-		$app->system->exec_safe('zfs set readonly=on ? 2>&1', $dataset);
-		$app->system->exec_safe('zfs snapshot ? 2>&1', $dataset.'@built');
-		file_put_contents($config['base_dir'].'/current', $name."\n");
-		$say('template '.$path.' is ready');
-		return $path;
 	}
 
 	private function build_failed($dataset, $result) {
@@ -287,6 +314,115 @@ class jail {
 	 */
 
 	//* directories of the environment in the document root: mount points
+	/*
+	 * Brings the packages of the current template to the package list: installs the
+	 * missing ones, removes the ones that were installed explicitly but are no longer
+	 * listed (and the dependencies only they needed). The environments mount the
+	 * template, so they all see the change; their library path is rewritten. Does
+	 * nothing while the list and the template are the ones of the last run
+	 * (<state_dir>/template.packages). Returns false on an error (tried again next time).
+	 */
+	public function sync_packages($log_callback = null) {
+		global $app;
+
+		$config = $this->config();
+		$path = $this->base_path();
+		if($path === false) return true;
+		$say = function($msg) use ($app, $log_callback) {
+			$app->log('jail packages: '.$msg, LOGLEVEL_DEBUG);
+			if(is_callable($log_callback)) call_user_func($log_callback, $msg);
+		};
+		$fail = function($msg) use ($app, $log_callback) {
+			$app->log('jail packages: '.$msg, LOGLEVEL_WARN);
+			if(is_callable($log_callback)) call_user_func($log_callback, 'ERROR: '.$msg);
+			return false;
+		};
+
+		$packages = $this->packages();
+		sort($packages);
+		$state_file = $config['state_dir'].'/template.packages';
+		$state = $path."\n".implode(' ', $packages)."\n";
+		if(@file_get_contents($state_file) === $state) return true;
+
+		//* name, origin and automatic flag of the packages of the template
+		$app->system->exec_safe('pkg -r ? query ? 2>&1', $path, '%n %o %a');
+		if($app->system->last_exec_retcode() != 0) return $fail('pkg query: '.implode(' ', (array)$app->system->last_exec_out()));
+		$installed = array();
+		foreach((array)$app->system->last_exec_out() as $line) {
+			$f = explode(' ', trim($line));
+			if(count($f) == 3) $installed[$f[0]] = array('origin' => $f[1], 'automatic' => ($f[2] == '1'));
+		}
+		$find = function($package) use ($installed) {
+			foreach($installed as $name => $p) {
+				if($name === $package || $p['origin'] === $package) return $name;
+			}
+			return false;
+		};
+		$add = array();
+		$mark = array();
+		$wanted = array();
+		foreach($packages as $package) {
+			$name = $find($package);
+			if($name === false) $add[] = $package;
+			else {
+				$wanted[] = $name;
+				if($installed[$name]['automatic']) $mark[] = $name;
+			}
+		}
+		$remove = array();
+		foreach($installed as $name => $p) {
+			if(!$p['automatic'] && !in_array($name, $wanted) && $name != 'pkg') $remove[] = $name;
+		}
+
+		if(!empty($add) || !empty($mark) || !empty($remove)) {
+			$dataset = $this->base_dataset();
+			if($dataset !== false) $dataset .= '/'.basename($path);
+			if($dataset !== false) $app->system->exec_safe('zfs set readonly=off ? 2>&1', $dataset);
+			$ok = true;
+			if(!empty($add)) {
+				$say('installing '.implode(' ', $add));
+				$args = array_merge(array('ASSUME_ALWAYS_YES=yes pkg -r ? install -y'.str_repeat(' ?', count($add)).' 2>&1', $path), $add);
+				call_user_func_array(array($app->system, 'exec_safe'), $args);
+				if($app->system->last_exec_retcode() != 0) $ok = $fail('pkg install: '.implode(' ', array_slice((array)$app->system->last_exec_out(), -5)));
+			}
+			if($ok && !empty($mark)) {
+				$args = array_merge(array('pkg -r ? set -y -A 0'.str_repeat(' ?', count($mark)).' 2>&1', $path), $mark);
+				call_user_func_array(array($app->system, 'exec_safe'), $args);
+			}
+			if($ok && !empty($remove)) {
+				$say('removing '.implode(' ', $remove));
+				$args = array_merge(array('ASSUME_ALWAYS_YES=yes pkg -r ? delete -y'.str_repeat(' ?', count($remove)).' 2>&1', $path), $remove);
+				call_user_func_array(array($app->system, 'exec_safe'), $args);
+				if($app->system->last_exec_retcode() != 0) $ok = $fail('pkg delete: '.implode(' ', array_slice((array)$app->system->last_exec_out(), -5)));
+				else $app->system->exec_safe('ASSUME_ALWAYS_YES=yes pkg -r ? autoremove -y 2>&1', $path);
+			}
+			if($ok) $this->configure_template($path);
+			if($dataset !== false) $app->system->exec_safe('zfs set readonly=on ? 2>&1', $dataset);
+			if(!$ok) return false;
+
+			//* new library directories of the packages
+			foreach($this->environments() as $web) {
+				if($this->is_mounted($web)) $this->update_ld_hints($web);
+			}
+			$app->log('Packages of the chroot template '.$path.' changed:'.(empty($add) ? '' : ' installed '.implode(' ', $add)).(empty($remove) ? '' : ' removed '.implode(' ', $remove)), LOGLEVEL_DEBUG);
+		}
+		if(!is_dir($config['state_dir'])) mkdir($config['state_dir'], 0700, true);
+		file_put_contents($state_file, $state);
+		return true;
+	}
+
+	//* the web_domain records of the websites that have an environment
+	public function environments() {
+		$config = $this->config();
+		$webs = array();
+		foreach((array)glob($config['state_dir'].'/'.self::PREFIX.'*.fstab') as $file) {
+			if(!preg_match('/'.self::PREFIX.'(\d+)\.fstab$/', $file, $m)) continue;
+			$web = $this->web(intval($m[1]));
+			if(is_array($web)) $webs[] = $web;
+		}
+		return $webs;
+	}
+
 	private function mount_dirs() {
 		return array('bin', 'lib', 'libexec', 'sbin', 'usr', 'dev');
 	}
