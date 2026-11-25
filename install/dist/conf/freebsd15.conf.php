@@ -245,9 +245,12 @@ $conf['bastille']['config_dir'] = '/usr/local/etc/Bastille';
 //** vlogger
 $conf['vlogger']['config_dir'] = '/usr/local/etc';
 
-//** cron (FreeBSD cron reads /etc/cron.d and /usr/local/etc/cron.d)
+//** default open_basedir of the websites (upstream's lists Linux paths): PEAR of the php85-pear package
+$conf['web']['php_open_basedir'] = '[website_path]/web:[website_path]/private:[website_path]/tmp:/var/www/[website_domain]/web:/usr/local/share/pear:/tmp:/dev/random:/dev/urandom';
+
+//** cron: FreeBSD cron reads /etc/cron.d and /usr/local/etc/cron.d, the latter is for third-party software (cron(8))
 $conf['cron']['init_script'] = 'cron';
-$conf['cron']['crontab_dir'] = '/etc/cron.d';
+$conf['cron']['crontab_dir'] = '/usr/local/etc/cron.d';
 $conf['cron']['wget'] = '/usr/local/bin/wget';
 
 //** xmpp (not supported on FreeBSD)
