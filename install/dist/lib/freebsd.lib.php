@@ -202,6 +202,7 @@ class installer extends installer_base
 		$this->configure_sshd_sftp();
 		$this->configure_acme_cron();
 		$this->configure_awstats();
+		$this->configure_server_config_paths();
 		$this->configure_jails();
 		$this->check_pf_hooks();
 		$this->configure_resolver();
@@ -424,6 +425,82 @@ class installer extends installer_base
 		}
 	}
 
+	//* the config of this server (server.config) as an array, false when there is none
+	private function server_config_get() {
+		global $conf;
+		$rec = $this->db->queryOneRecord("SELECT config FROM ?? WHERE server_id = ?", $conf['mysql']['database'].'.server', $conf['server_id']);
+		if(!is_array($rec)) return false;
+		$ini = ini_to_array(stripslashes($rec['config']));
+		return is_array($ini) ? $ini : false;
+	}
+
+	//* writes the config of this server, also to the master database of a multiserver setup
+	private function server_config_set($ini) {
+		global $conf;
+		$new_ini = array_to_ini($ini);
+		$this->db->query("UPDATE ?? SET config = ? WHERE server_id = ?", $conf['mysql']['database'].'.server', $new_ini, $conf['server_id']);
+		if(isset($this->dbmaster) && $this->db->dbHost != $this->dbmaster->dbHost) {
+			$this->dbmaster->query("UPDATE ?? SET config = ? WHERE server_id = ?", $conf['mysql']['master_database'].'.server', $new_ini, $conf['server_id']);
+		}
+	}
+
+	/*
+	 * FreeBSD paths in the server config where upstream's server.ini.master has Linux ones.
+	 * update.php keeps the old values of the server config, so a value is replaced only
+	 * while it is the upstream default (or the earlier FreeBSD one), never one the admin set:
+	 * - cron: crontab_dir /usr/local/etc/cron.d (cron(8): the directory for third-party
+	 *   software). The cron files ISPConfig wrote to /etc/cron.d are moved there.
+	 * - web: php_open_basedir without /srv/www, /usr/share/php* and the Debian phpMyAdmin
+	 *   paths (new websites get it; existing ones keep theirs).
+	 * - vlogger: config_dir where the installer writes vlogger-dbi.conf.
+	 */
+	private function configure_server_config_paths() {
+		global $conf;
+
+		$crontab_dir = $conf['cron']['crontab_dir'];
+		if(!is_dir($crontab_dir)) mkdir($crontab_dir, 0755, true);
+
+		$ini = $this->server_config_get();
+		if($ini === false) return;
+		$upstream = ini_to_array(rf('tpl/server.ini.master'));
+		$changed = array();
+
+		$old_dir = isset($ini['cron']['crontab_dir']) ? rtrim($ini['cron']['crontab_dir'], '/') : '';
+		if($old_dir == '/etc/cron.d' && $crontab_dir != $old_dir) {
+			foreach((array)glob($old_dir.'/ispc_*') as $file) {
+				if(!is_file($file) || is_link($file)) continue;
+				$target = $crontab_dir.'/'.basename($file);
+				if(file_exists($target)) {
+					ilog('Not moved, '.$target.' exists: '.$file);
+					continue;
+				}
+				if(rename($file, $target)) ilog('Moved '.$file.' to '.$crontab_dir);
+			}
+			$ini['cron']['crontab_dir'] = $crontab_dir;
+			$changed[] = 'crontab_dir '.$crontab_dir;
+		}
+		//* PHP runs only in php-fpm on FreeBSD (nginx and Apache): the upstream default
+		//* handler fast-cgi (mod_fcgid) made the website form preselect a mode that isn't
+		//* offered, so a new website showed "Disabled"
+		if(!isset($ini['web']['php_handler']) || $ini['web']['php_handler'] == '' || $ini['web']['php_handler'] == 'fast-cgi') {
+			$ini['web']['php_handler'] = 'php-fpm';
+			$changed[] = 'php_handler php-fpm';
+		}
+		if(!empty($conf['web']['php_open_basedir']) && isset($ini['web']['php_open_basedir'])
+			&& $ini['web']['php_open_basedir'] == $upstream['web']['php_open_basedir']) {
+			$ini['web']['php_open_basedir'] = $conf['web']['php_open_basedir'];
+			$changed[] = 'php_open_basedir';
+		}
+		if(isset($ini['vlogger']['config_dir']) && $ini['vlogger']['config_dir'] == $upstream['vlogger']['config_dir']
+			&& $conf['vlogger']['config_dir'] != $upstream['vlogger']['config_dir']) {
+			$ini['vlogger']['config_dir'] = $conf['vlogger']['config_dir'];
+			$changed[] = 'vlogger config_dir';
+		}
+		if(empty($changed)) return;
+		$this->server_config_set($ini);
+		ilog('Server config set to FreeBSD paths: '.implode(', ', $changed));
+	}
+
 	/*
 	 * System > Server Config > Jailkit on FreeBSD: "Jailkit chrooted applications" is the
 	 * package list of the template of the chroot environments (jail.inc.php). An empty list
@@ -435,10 +512,8 @@ class installer extends installer_base
 	private function configure_jailkit_settings($script) {
 		global $conf;
 
-		$rec = $this->db->queryOneRecord("SELECT config FROM ?? WHERE server_id = ?", $conf['mysql']['database'].'.server', $conf['server_id']);
-		if(!is_array($rec)) return;
-		$ini = ini_to_array(stripslashes($rec['config']));
-		if(!is_array($ini)) return;
+		$ini = $this->server_config_get();
+		if($ini === false) return;
 		$upstream = ini_to_array(rf('tpl/server.ini.master'));
 		$not_used = 'not used on FreeBSD';
 		$changed = false;
@@ -463,11 +538,7 @@ class installer extends installer_base
 		}
 		if(!$changed) return;
 
-		$new_ini = array_to_ini($ini);
-		$this->db->query("UPDATE ?? SET config = ? WHERE server_id = ?", $conf['mysql']['database'].'.server', $new_ini, $conf['server_id']);
-		if(isset($this->dbmaster) && $this->db->dbHost != $this->dbmaster->dbHost) {
-			$this->dbmaster->query("UPDATE ?? SET config = ? WHERE server_id = ?", $conf['mysql']['master_database'].'.server', $new_ini, $conf['server_id']);
-		}
+		$this->server_config_set($ini);
 		ilog('Jailkit settings of the server config set for FreeBSD: '.$ini['jailkit']['jailkit_chroot_app_programs']);
 	}
 
