@@ -9,4 +9,12 @@ $wb['ispconfig_update_text'] = 'Inicie sesión como root en el shell de su servi
 $wb['ispconfig_update_title'] = 'Instrucciones de actualización de ISPConfig';
 $wb['select_all_server'] = 'Todos los servidores';
 $wb['select_server_txt'] = 'Seleccione un servidor';
+$wb['do_osupdate_desc_freebsd'] = 'This Action updates FreeBSD (freebsd-update, or pkg for a packaged base) and all packages at your selected server, and reboots it when anything was updated.<br><br><strong>USE THIS AT YOUR OWN RISK!</strong>';
+$wb['osupdate_last_txt'] = 'Last OS update';
+$wb['osupdate_server_txt'] = 'Server';
+$wb['osupdate_os_txt'] = 'Operating system';
+$wb['osupdate_time_txt'] = 'Time';
+$wb['osupdate_state_txt'] = 'State';
+$wb['osupdate_response_txt'] = 'Result';
+$wb['osupdate_none_txt'] = 'none';
 ?>
