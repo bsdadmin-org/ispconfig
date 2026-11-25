@@ -100,6 +100,14 @@ if(is_array($crontab) && !empty($crontab)) {
 	}
 }
 
+//* getmail: the crontab of the user getmail and its script (the user and the account files stay)
+$app->system->exec_safe('crontab -u getmail -l 2>/dev/null');
+if(strpos(implode("\n", (array)$app->system->last_exec_out()), 'run-getmail.sh') !== false) {
+	$app->system->exec_safe('crontab -u getmail -r 2>&1');
+	echo "Removed the crontab of the user getmail.\n";
+}
+@unlink('/usr/local/bin/run-getmail.sh');
+
 //* Links to ISPConfig scripts (ispconfig_update.sh, ispc, the letsencrypt hooks, ...)
 foreach((array)glob('/usr/local/bin/*') as $f) {
 	if(is_link($f) && strpos((string)readlink($f), '/usr/local/ispconfig/') === 0) @unlink($f);
