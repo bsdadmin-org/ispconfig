@@ -411,6 +411,81 @@ class jail {
 		return true;
 	}
 
+	/*
+	 * Updates the current template: its base system with freebsd-update -b (the template
+	 * is built from base.txz, also on a host whose base system is pkgbase) and its packages
+	 * with pkg -r. The environments mount the template, so they have the updates at once;
+	 * their library path is rewritten. $log_callback gets the messages and the output of
+	 * freebsd-update and pkg. Returns false on an error, else 'updated' or 'current'.
+	 */
+	public function update_template($log_callback = null) {
+		global $app;
+
+		$config = $this->config();
+		$path = $this->base_path();
+		if($path === false) return 'current';
+		$say = function($msg) use ($app, $log_callback) {
+			$app->log('jail update: '.$msg, LOGLEVEL_DEBUG);
+			if(is_callable($log_callback)) call_user_func($log_callback, 'chroot template: '.$msg);
+		};
+		$fail = function($msg) use ($app, $log_callback) {
+			$app->log('jail update: '.$msg, LOGLEVEL_WARN);
+			if(is_callable($log_callback)) call_user_func($log_callback, 'chroot template: ERROR: '.$msg);
+			return false;
+		};
+		$output = function($lines) use ($log_callback) {
+			if(is_callable($log_callback)) call_user_func($log_callback, implode("\n", (array)$lines));
+		};
+		$changed = false;
+
+		$dataset = $this->base_dataset();
+		if($dataset !== false) $dataset .= '/'.basename($path);
+		if($dataset !== false) $app->system->exec_safe('zfs set readonly=off ? 2>&1', $dataset);
+		$ok = true;
+
+		$app->system->exec_safe('? -u', $path.'/bin/freebsd-version');
+		$out = (array)$app->system->last_exec_out();
+		$before = isset($out[0]) ? trim($out[0]) : '';
+		if(preg_match('/^\d+\.\d+-RELEASE(-p\d+)?$/', $before)) {
+			$workdir = $config['base_dir'].'/.freebsd-update';
+			if(!is_dir($workdir)) mkdir($workdir, 0700, true);
+			$app->system->exec_safe('PAGER=cat freebsd-update -b ? -d ? -f ? --currently-running ? --not-running-from-cron fetch install 2>&1',
+				$path, $workdir, $path.'/etc/freebsd-update.conf', $before);
+			$fu_out = implode("\n", (array)$app->system->last_exec_out());
+			$output($fu_out);
+			$app->system->exec_safe('? -u', $path.'/bin/freebsd-version');
+			$out = (array)$app->system->last_exec_out();
+			$after = isset($out[0]) ? trim($out[0]) : '';
+			if($after != $before) {
+				$say('base system '.$before.' -> '.$after);
+				$changed = true;
+			}
+			elseif(preg_match('/No updates needed|No updates are available/', $fu_out)) $say('base system '.$before.' is up to date');
+			else $ok = $fail('freebsd-update of the template: '.implode(' ', array_slice(explode("\n", $fu_out), -3)));
+		} else {
+			$say('base system: unknown version "'.$before.'", not updated');
+		}
+
+		$app->system->exec_safe('ASSUME_ALWAYS_YES=yes pkg -r ? upgrade -y 2>&1', $path);
+		$pkg_out = (array)$app->system->last_exec_out();
+		$output($pkg_out);
+		if($app->system->last_exec_retcode() != 0) $ok = $fail('pkg upgrade of the template: '.implode(' ', array_slice($pkg_out, -3)));
+		elseif(preg_grep('/^Number of packages to be (upgraded|installed|reinstalled|downgraded)/', $pkg_out)) {
+			$say('packages upgraded');
+			$changed = true;
+		} else {
+			$say('packages up to date');
+		}
+
+		$this->configure_template($path);
+		if($dataset !== false) $app->system->exec_safe('zfs set readonly=on ? 2>&1', $dataset);
+		foreach($this->environments() as $web) {
+			if($this->is_mounted($web)) $this->update_ld_hints($web);
+		}
+		if(!$ok) return false;
+		return $changed ? 'updated' : 'current';
+	}
+
 	//* the web_domain records of the websites that have an environment
 	public function environments() {
 		$config = $this->config();
