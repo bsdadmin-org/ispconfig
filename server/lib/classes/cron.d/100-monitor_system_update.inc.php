@@ -240,6 +240,39 @@ class cronjob_monitor_system_update extends cronjob {
 				return;
 			}
 			$data['output'] = $pkgData;
+
+			/*
+			 * A base system from distribution sets is updated with freebsd-update (with
+			 * pkgbase, FreeBSD-runtime and the other base packages are in the pkg check).
+			 * freebsd-update fetch downloads the patches at most once a day, as the
+			 * "freebsd-update cron" FreeBSD recommends; updatesready (local) tells every
+			 * hour whether fetched patches wait for "install" (Do OS-Update).
+			 */
+			$app->system->exec_safe('pkg info -e FreeBSD-runtime 2>/dev/null');
+			if ($app->system->last_exec_retcode() != 0) {
+				$fetch_file = $conf['temppath'] . '/freebsd-update-fetch.txt';
+				if (!is_file($fetch_file) || filemtime($fetch_file) < time() - 86400) {
+					$app->system->exec_safe('PAGER=cat timeout 900 freebsd-update --not-running-from-cron fetch 2>&1');
+					if ($app->system->last_exec_retcode() == 0) {
+						file_put_contents($fetch_file, implode("\n", (array)$app->system->last_exec_out()) . "\n");
+						chmod($fetch_file, 0600);
+					} else {
+						$app->log('freebsd-update fetch failed: ' . implode(' ', array_slice((array)$app->system->last_exec_out(), -3)), LOGLEVEL_WARN);
+					}
+				}
+				//* exit code 0: fetched updates are ready to install, 2: none
+				$app->system->exec_safe('freebsd-update updatesready 2>&1');
+				if ($app->system->last_exec_retcode() == 0) {
+					$fetched = is_file($fetch_file) ? (string)file_get_contents($fetch_file) : '';
+					//* "The following files will be updated as part of updating to\n15.1-RELEASE-p8:\n/bin/..."
+					$target = preg_match('/as part of updating to\s+(\S+):/', $fetched, $m) ? ' to ' . $m[1] : '';
+					$files = array_unique(preg_grep('#^/\S+$#', array_map('trim', explode("\n", $fetched))));
+					$data['output'] = 'freebsd-update: base system updates' . $target . ' are ready to install (Do OS-Update installs them)'
+						. (empty($files) ? '' : ":\n" . implode("\n", array_slice($files, 0, 100)) . (count($files) > 100 ? "\n..." : ''))
+						. "\n\n" . $data['output'];
+					$state = 'info';
+				}
+			}
 	        } else {
 			/*
 			 * It is not Debian/Ubuntu, so there is no data and no state
