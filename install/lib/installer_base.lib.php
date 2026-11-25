@@ -4531,6 +4531,13 @@ class installer_base extends stdClass {
 
 		if(is_user('getmail')) {
 			rename($install_dir.'/server/scripts/run-getmail.sh', '/usr/local/bin/run-getmail.sh');
+			//* the getmail directory and program of the dist config (the script has the Linux paths)
+			$tmp = file_get_contents('/usr/local/bin/run-getmail.sh');
+			if(!empty($conf['getmail']['config_dir']) && !empty($conf['getmail']['program'])) {
+				$new = str_replace(array('/etc/getmail', '/usr/bin/getmail'), array($conf['getmail']['config_dir'], $conf['getmail']['program']), $tmp);
+				if($new != $tmp) file_put_contents('/usr/local/bin/run-getmail.sh', $new);
+			}
+			unset($tmp, $new);
 			if(is_user('getmail')) chown('/usr/local/bin/run-getmail.sh', 'getmail');
 			chmod('/usr/local/bin/run-getmail.sh', 0744);
 		}
