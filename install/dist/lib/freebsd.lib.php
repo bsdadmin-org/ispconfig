@@ -386,6 +386,28 @@ class installer extends installer_base
 	}
 
 	/*
+	 * getmail (Email > Fetchmail, package py312-getmail6): the user getmail owns the
+	 * config directory, which the getmail plugin writes the account files to, and runs
+	 * run-getmail.sh from its crontab (install_ispconfig(), install_crontab()). The
+	 * upstream version runs useradd, which FreeBSD doesn't have.
+	 */
+	public function configure_getmail() {
+		global $conf;
+
+		$config_dir = $conf['getmail']['config_dir'];
+		if(!is_dir($config_dir)) mkdir($config_dir, 0700, true);
+		if(!is_user('getmail')) {
+			$this->exec_safe('pw useradd ? -d ? -s /usr/sbin/nologin -c ? 2>&1', 'getmail', $config_dir, 'ISPConfig getmail');
+			if($this->last_exec_retcode() != 0) {
+				swriteln('WARNING: the user getmail could not be created: '.implode(' ', (array)$this->last_exec_out()));
+				return;
+			}
+		}
+		$this->exec_safe('chown -R getmail:getmail ? 2>&1', $config_dir);
+		$this->exec_safe('chmod -R u=rwX,go= ? 2>&1', $config_dir);
+	}
+
+	/*
 	 * The firewall of System > Firewall writes its rules to the pf anchor ispconfig/firewall
 	 * (firewall_plugin). pf itself and an existing pf.conf are the admin's: check_pf_hooks()
 	 * prints the lines the pf.conf needs (or writes a default pf.conf and enables pf when there is none).
