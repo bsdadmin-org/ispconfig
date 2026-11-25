@@ -77,6 +77,143 @@ class software_update_plugin {
 			$app->log('Execeuted Gentoo update', LOGLEVEL_DEBUG);
 		}
 
+		//** FreeBSD
+		if($app->system->is_freebsd()) $state = $this->os_update_freebsd();
+
+		return $state;
+	}
+
+	/*
+	 * FreeBSD: the base system, then all packages, then the template of the chroot
+	 * environments of the websites. The base system is updated with pkg when it is
+	 * installed as packages (pkgbase: FreeBSD-runtime and the other FreeBSD-* packages),
+	 * else with freebsd-update; the two are never mixed. A boot environment is the
+	 * recovery point: freebsd-update creates one itself (CreateBootEnv), for pkgbase it
+	 * is created here the same way. When the update changed the base system or packages
+	 * of the host, the server reboots a minute later (the running daemons and the kernel
+	 * are then the new ones); nothing is rebooted when nothing changed or a step failed.
+	 * The output of every step goes to os_update.log in the ISPConfig log directory, a
+	 * summary to the response of the action (System > Remote Actions > Do OS-Update).
+	 */
+	private function os_update_freebsd() {
+		global $app, $conf;
+
+		$log_file = $conf['ispconfig_log_dir'].'/os_update.log';
+		$errors = array();
+		$notes = array();
+		$changed = false;
+		//* pkg lists what it changes ("Number of packages to be upgraded: 4" and the like)
+		$pkg_changed = function() use ($app) {
+			return (bool)preg_grep('/^Number of packages to be (upgraded|installed|reinstalled|downgraded)/', (array)$app->system->last_exec_out());
+		};
+		$log = function($text) use ($log_file) {
+			file_put_contents($log_file, date('Y-m-d H:i:s').' '.rtrim($text)."\n", FILE_APPEND);
+			@chmod($log_file, 0600);
+		};
+		//* runs a command (exec_safe arguments), logs its output, returns the exit code
+		$run = function(...$args) use ($app, $log) {
+			$log('# '.$args[0]);
+			call_user_func_array(array($app->system, 'exec_safe'), $args);
+			$log(implode("\n", (array)$app->system->last_exec_out()));
+			return $app->system->last_exec_retcode();
+		};
+		$log('OS update started');
+
+		//* base system
+		$app->system->exec_safe('pkg info -e FreeBSD-runtime 2>/dev/null');
+		if($app->system->last_exec_retcode() == 0) {
+			$app->system->exec_safe('pkg query %R FreeBSD-runtime 2>/dev/null');
+			$out = (array)$app->system->last_exec_out();
+			$base_repo = (isset($out[0]) && preg_match('/^[A-Za-z0-9._-]+$/', trim($out[0]))) ? trim($out[0]) : 'FreeBSD-base';
+			$log('base system: pkgbase (repository '.$base_repo.')');
+			$app->system->exec_safe('bectl check 2>/dev/null');
+			if($app->system->last_exec_retcode() == 0) {
+				$app->system->exec_safe('freebsd-version -ku | sort -V | tail -n 1');
+				$out = (array)$app->system->last_exec_out();
+				$be = (isset($out[0]) ? trim($out[0]) : 'FreeBSD').'_'.date('Y-m-d_His');
+				if($run('bectl create -r ? 2>&1', $be) == 0) $notes[] = 'boot environment '.$be;
+				else $errors[] = 'bectl create '.$be;
+			}
+			if(empty($errors)) {
+				if($run('ASSUME_ALWAYS_YES=yes pkg update 2>&1') != 0) $errors[] = 'pkg update';
+				elseif($run('ASSUME_ALWAYS_YES=yes pkg upgrade -y -r ? 2>&1', $base_repo) != 0) $errors[] = 'pkg upgrade -r '.$base_repo;
+				elseif($pkg_changed()) {
+					$changed = true;
+					$notes[] = 'base system upgraded';
+				}
+			}
+		} else {
+			$log('base system: freebsd-update');
+			if($run('PAGER=cat freebsd-update --not-running-from-cron fetch 2>&1') != 0) {
+				$errors[] = 'freebsd-update fetch';
+			} else {
+				//* exits non-zero when there is nothing to install
+				$run('PAGER=cat freebsd-update --not-running-from-cron install 2>&1');
+				$out = implode("\n", (array)$app->system->last_exec_out());
+				if(strpos($out, 'No updates are available to install') !== false) {
+					//* nothing fetched
+				} elseif($app->system->last_exec_retcode() != 0) {
+					$errors[] = 'freebsd-update install';
+				} else {
+					$changed = true;
+					$notes[] = 'base system updated';
+				}
+			}
+		}
+
+		//* all packages (on pkgbase also the base packages, which are current by now)
+		if(empty($errors)) {
+			if($run('ASSUME_ALWAYS_YES=yes pkg update 2>&1') != 0) $errors[] = 'pkg update';
+			elseif($run('ASSUME_ALWAYS_YES=yes pkg upgrade -y 2>&1') != 0) $errors[] = 'pkg upgrade';
+			elseif($pkg_changed()) {
+				$changed = true;
+				$notes[] = 'packages upgraded';
+			}
+		}
+
+		//* the template of the chroot environments
+		if(empty($errors)) {
+			$app->uses('jail');
+			if($app->jail->base_path() !== false) {
+				$template = $app->jail->update_template($log);
+				if($template === false) $errors[] = 'chroot template';
+				else $notes[] = ($template == 'updated') ? 'chroot template updated' : 'chroot template up to date';
+			}
+		}
+
+		$app->system->exec_safe('freebsd-version -kr');
+		$out = (array)$app->system->last_exec_out();
+		$new_kernel = (isset($out[1]) && trim($out[0]) != trim($out[1]));
+		$app->system->exec_safe('freebsd-version -u');
+		$out = (array)$app->system->last_exec_out();
+		if(isset($out[0])) $notes[] = 'userland '.trim($out[0]);
+
+		//* reboot when the host changed; without it the old daemons (and kernel) keep running
+		$state = !empty($errors) ? 'error' : 'ok';
+		if(empty($errors) && ($changed || $new_kernel)) {
+			//* in the background: shutdown waits for the minute, the action has to finish first
+			$run('shutdown -r +1 ? >/dev/null 2>&1 &', 'ISPConfig: reboot after the OS update');
+			sleep(1);
+			$app->system->exec_safe('pgrep -x shutdown');
+			if($app->system->last_exec_retcode() == 0) {
+				$notes[] = 'rebooting in 1 minute';
+			} else {
+				$notes[] = 'reboot needed (shutdown failed)';
+				$state = 'warning';
+			}
+		} elseif(!empty($errors) && $new_kernel) {
+			$notes[] = 'new kernel installed, not rebooted because of the error';
+		} elseif(empty($errors)) {
+			$notes[] = 'nothing changed, no reboot';
+		}
+
+		$response = $state.(empty($errors) ? '' : ': failed '.implode(', ', $errors)).(empty($notes) ? '' : '; '.implode('; ', $notes)).' (log: '.$log_file.')';
+		$log('OS update finished: '.$response);
+		if(!empty($errors)) $app->log('OS update '.$response, LOGLEVEL_WARN);
+
+		//* the action being processed is the oldest pending OS update of this server
+		$rec = $app->dbmaster->queryOneRecord("SELECT action_id FROM sys_remoteaction WHERE server_id = ? AND action_type = 'os_update' AND action_state = 'pending' ORDER BY action_id LIMIT 1", $conf['server_id']);
+		if(is_array($rec)) $app->dbmaster->query("UPDATE sys_remoteaction SET response = ? WHERE action_id = ?", $response, $rec['action_id']);
 		return $state;
 	}
 
