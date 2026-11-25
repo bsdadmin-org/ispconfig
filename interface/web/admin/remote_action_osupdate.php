@@ -90,6 +90,32 @@ if (isset($_POST['server_select'])) {
 
 $app->tpl->setVar('msg', $msg);
 
+/*
+ * FreeBSD (the operating system the monitor reports, assumed the same on all servers):
+ * its own description, and the last OS update of each server. Linux: unchanged.
+ */
+$is_freebsd = false;
+$records = array();
+foreach ($sysServers as $server) {
+	$os = $app->db->queryOneRecord("SELECT data FROM monitor_data WHERE server_id = ? AND type = 'os_info' ORDER BY created DESC LIMIT 1", $server['server_id']);
+	$os_data = is_array($os) ? @unserialize($os['data'], ['allowed_classes' => false]) : false;
+	if (!is_array($os_data) || ($os_data['name'] ?? '') != 'FreeBSD') continue;
+	$is_freebsd = true;
+	$last = $app->db->queryOneRecord("SELECT tstamp, action_state, response FROM sys_remoteaction WHERE server_id = ? AND action_type = 'os_update' ORDER BY action_id DESC LIMIT 1", $server['server_id']);
+	$records[] = array(
+		'server_name' => $server['server_name'],
+		'os' => trim($os_data['name'].' '.($os_data['version'] ?? '')),
+		'time' => is_array($last) ? date('Y-m-d H:i', $last['tstamp']) : $wb['osupdate_none_txt'],
+		'state' => is_array($last) ? $last['action_state'] : '',
+		'response' => is_array($last) ? (string)$last['response'] : ''
+	);
+}
+if ($is_freebsd) {
+	$wb['do_osupdate_desc'] = $wb['do_osupdate_desc_freebsd'];
+	$app->tpl->setVar('is_freebsd', 1);
+	$app->tpl->setLoop('osupdate_records', $app->functions->htmlentities($records));
+}
+
 //* SET csrf token
 $csrf_token = $app->auth->csrf_token_get('osupdate');
 $app->tpl->setVar('_csrf_id',$csrf_token['csrf_id']);

@@ -9,4 +9,12 @@ $wb['action_scheduled'] = 'Handlingen är schemalagd att utföras';
 $wb['select_all_server'] = 'Alla servrar';
 $wb['ispconfig_update_title'] = 'ISPConfig uppdateringsinstruktioner';
 $wb['ispconfig_update_text'] = 'Logga in som root på din server och kör kommandot<br /><br /> <strong>ispconfig_update.sh</strong><br /><br />för att påbörja ISPConfig-uppdateringen.<br /><br /><a href="https://www.faqforge.com/linux/controlpanels/ispconfig3/how-to-update-ispconfig-3/" target="_blank">Klicka här för detaljerade instruktioner</a>';
+$wb['do_osupdate_desc_freebsd'] = 'This Action updates FreeBSD (freebsd-update, or pkg for a packaged base) and all packages at your selected server, and reboots it when anything was updated.<br><br><strong>USE THIS AT YOUR OWN RISK!</strong>';
+$wb['osupdate_last_txt'] = 'Last OS update';
+$wb['osupdate_server_txt'] = 'Server';
+$wb['osupdate_os_txt'] = 'Operating system';
+$wb['osupdate_time_txt'] = 'Time';
+$wb['osupdate_state_txt'] = 'State';
+$wb['osupdate_response_txt'] = 'Result';
+$wb['osupdate_none_txt'] = 'none';
 ?>

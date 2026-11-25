@@ -9,3 +9,11 @@ $wb['action_scheduled'] = 'アクションは実行待ちリストに追加さ�
 $wb['select_all_server'] = 'すべてのサーバー';
 $wb['ispconfig_update_title'] = 'ISPConfig アップデート手順';
 $wb['ispconfig_update_text'] = 'サーバーのシェルに root ユーザーとしてログインし、次のコマンドを実行してください：<br /><br /> <strong>ispconfig_update.sh</strong><br /><br />これにより ISPConfig のアップデートが開始されます。<br /><br /><a href="https://www.faqforge.com/linux/controlpanels/ispconfig3/how-to-update-ispconfig-3/" target="_blank">詳細なアップデート手順はこちら（英語）</a>';
+$wb['do_osupdate_desc_freebsd'] = 'This Action updates FreeBSD (freebsd-update, or pkg for a packaged base) and all packages at your selected server, and reboots it when anything was updated.<br><br><strong>USE THIS AT YOUR OWN RISK!</strong>';
+$wb['osupdate_last_txt'] = 'Last OS update';
+$wb['osupdate_server_txt'] = 'Server';
+$wb['osupdate_os_txt'] = 'Operating system';
+$wb['osupdate_time_txt'] = 'Time';
+$wb['osupdate_state_txt'] = 'State';
+$wb['osupdate_response_txt'] = 'Result';
+$wb['osupdate_none_txt'] = 'none';
