@@ -30,5 +30,33 @@
 				<button class="btn btn-default formbutton-success" type="button" value="{tmpl_var name='btn_do_txt'}" data-submit-form="pageForm" data-form-action="admin/remote_action_osupdate.php">{tmpl_var name='btn_do_txt'}</button>
 			</div>
 		</div>
+
+		<tmpl_if name="is_freebsd">
+		<h2>{tmpl_var name='osupdate_last_txt'}</h2>
+		<div class="table-wrapper marginTop15">
+			<table class="table">
+				<thead class="dark form-group-sm">
+					<tr>
+						<th>{tmpl_var name='osupdate_server_txt'}</th>
+						<th>{tmpl_var name='osupdate_os_txt'}</th>
+						<th>{tmpl_var name='osupdate_time_txt'}</th>
+						<th>{tmpl_var name='osupdate_state_txt'}</th>
+						<th>{tmpl_var name='osupdate_response_txt'}</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tmpl_loop name="osupdate_records">
+					<tr>
+						<td>{tmpl_var name='server_name'}</td>
+						<td>{tmpl_var name='os'}</td>
+						<td>{tmpl_var name='time'}</td>
+						<td>{tmpl_var name='state'}</td>
+						<td>{tmpl_var name='response'}</td>
+					</tr>
+					</tmpl_loop>
+				</tbody>
+			</table>
+		</div>
+		</tmpl_if>
 	</div>
 </div>
