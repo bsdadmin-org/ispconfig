@@ -10,6 +10,7 @@
  *   php ispconfig_jails.php packages print the default package list of the template (the installer puts it in the panel)
  *   php ispconfig_jails.php sync     install/remove packages of the template now as listed in the panel
  *                                    (System > Server Config > Jailkit; the cron job does it every 5 minutes)
+ *   php ispconfig_jails.php update   freebsd-update and pkg upgrade of the template (Do OS-Update runs it)
  *   php ispconfig_jails.php resolv   rewrite resolv.conf of all environments from the host's (the installer runs it)
  *
  * A template update: build, then apply.
@@ -71,6 +72,10 @@ case 'sync':
 	echo "The packages of the template match the list.\n";
 	break;
 
+case 'update':
+	if($app->jail->update_template(function($msg) { echo $msg."\n"; }) === false) exit(1);
+	break;
+
 case 'resolv':
 	foreach(jail_webs() as $web) {
 		echo $web['domain'].': '.($app->jail->update_resolv_conf($web) ? 'resolv.conf ok' : 'FAILED, see the ISPConfig log')."\n";
@@ -78,6 +83,6 @@ case 'resolv':
 	break;
 
 default:
-	echo "Usage: php ".basename(__FILE__)." build|apply|status|packages|sync|resolv\n";
+	echo "Usage: php ".basename(__FILE__)." build|apply|status|packages|sync|update|resolv\n";
 	exit(2);
 }
