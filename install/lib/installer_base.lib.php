@@ -3015,6 +3015,8 @@ class installer_base extends stdClass {
 
 		$tpl = new tpl('apache_ispconfig.conf.master');
 		$tpl->setVar('apache_version',getapacheversion());
+		//* the AWStats directory of the dist config (icons), /usr/share/awstats by default
+		$tpl->setVar('awstats_dir', !empty($conf['awstats']['dir']) ? $conf['awstats']['dir'] : '/usr/share/awstats');
 
 		if($this->is_update == true) {
 			$tpl->setVar('logging',get_logging_state());
