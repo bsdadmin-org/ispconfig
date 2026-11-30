@@ -142,6 +142,7 @@ $conf['getmail']['program'] = '/usr/local/bin/getmail';
 $conf['awstats']['conf_dir'] = '/usr/local/etc/awstats';
 $conf['awstats']['data_dir'] = '/var/db/awstats';
 $conf['awstats']['pl'] = '/usr/local/www/awstats/cgi-bin/awstats.pl';
+$conf['awstats']['dir'] = '/usr/local/www/awstats';	// icons (apache_ispconfig.conf)
 $conf['awstats']['buildstaticpages_pl'] = '/usr/local/www/awstats/tools/awstats_buildstaticpages.pl';
 
 //** Courier (not supported on FreeBSD)
