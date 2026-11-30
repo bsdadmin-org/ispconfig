@@ -83,7 +83,10 @@ class apps_vhost_plugin {
 			$app->load('tpl');
 
 			$tpl = new tpl();
-			$tpl->newTemplate('apache_apps.vhost.master');
+			//* FreeBSD: PHP through the php-fpm pool apps, unless conf-custom has the apps vhost
+			$freebsd = $app->system->is_freebsd() && !is_file($conf['rootpath'].'/conf-custom/apache_apps.vhost.master');
+			$tpl->newTemplate($freebsd ? 'freebsd_apache_apps.vhost.master' : 'apache_apps.vhost.master');
+			if($freebsd) $tpl->setVar('fpm_socket', rtrim($web_config['php_fpm_socket_dir'], '/').'/apps.sock');
 
 			$tpl->setVar('apache_version', $app->system->getapacheversion());
 
@@ -122,8 +125,11 @@ class apps_vhost_plugin {
 			$mail_config = $app->getconf->get_server_config($conf['server_id'], 'mail');
 			if($mail_config['content_filter'] == 'rspamd'){
 				$use_rspamd = true;
-				exec('/usr/sbin/a2enmod proxy');
-				exec('/usr/sbin/a2enmod proxy_http');
+				//* FreeBSD loads the proxy modules in modules.d/200_ispconfig.conf (no a2enmod)
+				if(!$app->system->is_freebsd()) {
+					exec('/usr/sbin/a2enmod proxy');
+					exec('/usr/sbin/a2enmod proxy_http');
+				}
 			} else {
 				$use_rspamd = false;
 			}
@@ -158,6 +164,9 @@ class apps_vhost_plugin {
 			// Dont just copy over the virtualhost template but add some custom settings
 			if(file_exists($conf["rootpath"]."/conf-custom/nginx_apps.vhost.master")) {
 				$content = file_get_contents($conf["rootpath"]."/conf-custom/nginx_apps.vhost.master");
+			} elseif($app->system->is_freebsd()) {
+				//* without the Debian locations of phpMyAdmin, SquirrelMail, Roundcube and Mailman, rspamd below /usr/local
+				$content = file_get_contents($conf["rootpath"]."/conf/freebsd_nginx_apps.vhost.master");
 			} else {
 				$content = file_get_contents($conf["rootpath"]."/conf/nginx_apps.vhost.master");
 			}
