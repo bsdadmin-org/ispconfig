@@ -2381,6 +2381,11 @@ class system{
 		return $this->is_freebsd() ? 'rspamd' : '_rspamd';
 	}
 
+	//* Directory of the AWStats package, the web server templates alias its icons (www/awstats on FreeBSD)
+	public function awstats_dir() {
+		return $this->is_freebsd() ? '/usr/local/www/awstats' : '/usr/share/awstats';
+	}
+
 	//* True when a dovecot helper (lmtp, managesieve, ...) is installed
 	public function dovecot_has($binary) {
 		foreach(array('/usr/lib/dovecot', '/usr/libexec/dovecot', '/usr/local/libexec/dovecot') as $dir) {

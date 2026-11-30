@@ -222,7 +222,7 @@ server {
         }
 
         location ^~ /awstats-icon {
-            alias /usr/share/awstats/icon;
+            alias <tmpl_var name='awstats_dir'>/icon;
             location ~ /\.\.(/|$) {
                 deny all;
             }
