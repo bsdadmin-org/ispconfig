@@ -1145,6 +1145,7 @@ class nginx_plugin {
 
 		$tpl = new tpl();
 		$tpl->newTemplate('nginx_vhost.conf.master');
+		$tpl->setVar('awstats_dir', $app->system->awstats_dir());
 
 		// IPv4
 		if($data['new']['ip_address'] == '') $data['new']['ip_address'] = '*';

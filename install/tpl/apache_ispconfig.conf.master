@@ -125,7 +125,7 @@ CustomLog "| /usr/local/ispconfig/server/scripts/vlogger -s access.log -t \"%Y%m
 </Directory>
 
 # allow path to awstats and alias for awstats icons
-<Directory /usr/share/awstats>
+<Directory <tmpl_var name='awstats_dir'>>
 		<tmpl_if name='apache_version' op='>' value='2.2' format='version'>
 		Require all granted
 		<tmpl_else>
@@ -134,7 +134,7 @@ CustomLog "| /usr/local/ispconfig/server/scripts/vlogger -s access.log -t \"%Y%m
 		</tmpl_if>
 </Directory>
 
-Alias /awstats-icon "/usr/share/awstats/icon"
+Alias /awstats-icon "<tmpl_var name='awstats_dir'>/icon"
 
 <tmpl_if name='apache_version' op='<' value='2.4' format='version'>
   NameVirtualHost *:80
