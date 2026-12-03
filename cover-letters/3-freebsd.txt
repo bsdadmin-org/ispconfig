@@ -1,0 +1,62 @@
+FreeBSD 15 support: dist config, installer class, templates, docs
+
+The FreeBSD-specific files: install/dist/conf/freebsd15.conf.php,
+install/dist/lib/freebsd.lib.php, templates in install/dist/tpl/freebsd/,
+the FreeBSD uninstaller, and docs/INSTALL-FreeBSD.md. The only other change
+is the FreeBSD dispatch at the top of uninstall.php.
+
+Supported: FreeBSD 15 on ZFS, nginx (default) or Apache 2.4 with php-fpm,
+PHP 8.5, MySQL 8.4 (default, the binary mail packages) or MariaDB 11.4,
+Postfix/Dovecot 2.4/Rspamd/Redis/ClamAV, optional pure-ftpd with TLS (SFTP
+otherwise),
+BIND 9.20 with DNSSEC (authoritative only; local_unbound resolves for the
+server), ZFS user quotas, SFTP-only and jailed shell users (chroot, like
+jailkit), chrooted cron jobs, the pf firewall, AWStats, acme.sh.
+Not supported: Mailman, Courier, Amavisd, MyDNS, Squid, XMPP, jailkit,
+suexec/mod_fcgid. See docs/INSTALL-FreeBSD.md.
+
+configure_dist() on FreeBSD:
+- enables the services with sysrc; postfix replaces dma
+- submission and submissions ports for authenticated clients
+- edits named.conf of the package (listen, no version, no transfers)
+- moves the MySQL socket out of /tmp (the chroot environments mount its
+  directory)
+- enables freshclam and clamd for rspamd's antivirus module
+
+A fresh install also adds starter client templates and directive snippets
+(install/dist/tpl/freebsd/panel_starter.inc.php) when the panel has none,
+through a hook in install.php (add_panel_starter(), FreeBSD only).
+- an sshd Match block for SFTP-only users and jailed users (both chrooted
+  by sshd on port 22)
+- the acme.sh renewal cron job, fcgiwrap as the web server user,
+  Apache event MPM with mod_proxy_fcgi
+- builds the template of the chroot environments; writes a default
+  /etc/pf.conf when there is none (block in all first, outgoing with state,
+  SSH and the panel until a firewall record exists, the firewall anchor)
+  and enables and starts pf, otherwise checks it for the anchor lines and prints them (an existing
+  pf.conf is never changed)
+- a PATH for the php-fpm pools of the panel (its command checks, e.g. the
+  backup compressors, need it)
+- the Jailkit settings of the server config: the default package list of
+  the chroot template, "not used on FreeBSD" for the jailkit-only fields
+- FreeBSD paths in the server config where upstream's defaults are Linux
+  ones: crontab_dir /usr/local/etc/cron.d (existing files moved on update),
+  php_open_basedir, vlogger config_dir
+- the nginx apps vhost template for FreeBSD (rspamd web files in
+  /usr/local/share/rspamd/www) and the AWStats directory /usr/local/www/awstats
+- smtp_sasl_auth_enable = no when Postfix has no SASL client (the binary
+  postfix-mysql package): the smtp client would not start and no mail
+  would leave the server; a Postfix built with SASL keeps it
+- getmail for Email > Fetchmail (py312-getmail6): the user getmail created
+  with pw (upstream runs useradd), so run-getmail.sh and its crontab are set up
+- AWStats paths
+
+Tested on FreeBSD 15.1: installer (nginx and Apache), update.php twice, a
+reboot, and an acceptance suite: website lifecycle with SSL, FTP, SFTP,
+jailed shell users, cron, backup/restore, rename and delete; mail delivery, relay, TLS
+ports, spam, ClamAV, DKIM, quotas; DNS with transfers, NOTIFY, a secondary
+and DNSSEC; databases; the pf firewall; the uninstaller. With MySQL 8.4 and
+with MariaDB 11.4. Also on a public FreeBSD 15.1 server with a pkgbase base
+system, including the Let's Encrypt certificate of the server.
+
+Needs merge requests 1 and 2.

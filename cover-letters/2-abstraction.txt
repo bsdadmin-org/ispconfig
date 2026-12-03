@@ -1,0 +1,65 @@
+OS abstraction in system.inc.php for the installer and the server plugins
+
+The server plugins and the installer call new methods of the system class
+instead of Linux commands directly. Each method keeps the existing Linux
+commands unchanged in its Linux branch and has a FreeBSD branch
+(system::is_freebsd()). Nothing FreeBSD-specific runs on Linux. Every new
+shell call goes through exec_safe() with ? placeholders.
+
+Installer:
+- exec_safe() in installer_base; users and groups through helper methods
+- get_distname() recognises FreeBSD; services through service(8)
+- a configure_dist() step for distribution-specific setup (empty on Linux)
+- paths of the dist config written into server.ini (wget, Apache init
+  script, rspamd/dovecot/DKIM, DNSSEC keys, getmail); run-getmail.sh gets
+  the getmail directory and program of the dist config (unchanged on Linux)
+- only the plugin of the configured web server is enabled; update.php
+  writes and enables the panel vhost after a web server switch
+
+System methods and the plugins that use them:
+- monitor data: uptime, load, memory, network, disks
+- users and groups (useradd/usermod or pw(8)), shell user passwords,
+  expiry and login, website users, groups and log mounts (bind or nullfs)
+- quotas: setquota or ZFS user quotas; immutable flag: chattr or chflags
+- is_mounted(), network settings (interfaces or rc.conf)
+- mail service directories and groups; backups without file flags
+- nginx, apache2, shelluser, cron, backup, network_settings, mail plugins
+
+- the Do OS-Update page, on FreeBSD only (operating system from the
+  monitor): a FreeBSD description instead of "apt -y upgrade" and each
+  server's last OS update (time, state, response); Linux unchanged
+
+FreeBSD-only parts (behind is_freebsd() or a server setting):
+- chroot environments instead of jailkit: jail.inc.php, the plugins
+  cron_jail and shelluser_jail, scripts/ispconfig_jails.php. The chroot
+  is the website's document root, as with jailkit, with the userland
+  nullfs-mounted read-only from a base template; sshd chroots the jailed
+  users on port 22 and chrooted cron jobs run through chroot(8), so the
+  database, the interface and the backups stay the same. plugins.inc.php:
+  registerEvent() takes an optional $first argument (default unchanged),
+  so the plugin unmounts the environment before any web server plugin
+  moves or deletes the website. "Jailkit chrooted applications" of the
+  server config is the package list of the template; 600-jailkit_maintenance
+  installs and removes packages in it when the list changes.
+- Do OS-Update (software_update_plugin): freebsd-update, or pkg for a
+  base system installed as packages (pkgbase) after a boot environment,
+  then pkg upgrade and the chroot template; a reboot a minute later when
+  the host changed. The update monitor also reports pending freebsd-update
+  patches (fetch at most daily, updatesready hourly).
+- apps_vhost_plugin uses FreeBSD templates of the apps vhost (php-fpm pool
+  apps for Apache, no Debian application locations, rspamd below
+  /usr/local); the AWStats icon alias of the web server templates comes from
+  system::awstats_dir() (Linux output unchanged); the installer looks up the
+  nginx apps vhost template through get_template_file() like the others
+- the pf firewall backend (server setting firewall=pf) with rules in a pf
+  anchor, loaded only after a syntax check
+- ispconfig_update.sh: fetch(1) when wget is missing; it stops on releases
+  without FreeBSD support
+
+This merge request can be split further at these boundaries if preferred:
+installer + system methods + plugins (up to "backup: also exclude ..."),
+chroot environments ("server: chroot environments ..." to "jailkit, shelluser,
+cron: ..."), mail paths,
+pf firewall, update/interface.
+
+Needs merge request 1 (portable fixes).
