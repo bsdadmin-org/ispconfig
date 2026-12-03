@@ -1,0 +1,32 @@
+Portable fixes: no GNU-only tools, group names or /proc
+
+These changes make ISPConfig's scripts and templates work without GNU
+coreutils, the group name "root", /proc and /run, the first step towards
+FreeBSD support (merge requests 2 and 3). Linux behaviour does not change:
+every replacement is POSIX or already present on every supported
+distribution, and the Linux paths are kept where they exist.
+
+- gid 0 instead of the group name "root" (FreeBSD's gid 0 is "wheel")
+- #!/usr/bin/env bash for the bash scripts
+- lock pid checks with posix_kill() instead of /proc/<pid>
+- no GNU stat -c, sed -i, date --date or grep -P; chmod -- before the mode
+- fastcgi_params included relative to the nginx config directory
+- vlogger started through /usr/bin/env -S perl -T
+- the uid/gid maps of the postfix template in the postfix config directory
+- DNSSEC entropy check and the haveged notice only where
+  /proc/sys/kernel/random/entropy_avail exists
+- postmap from the PATH; the update lock in /var/run where /run/lock is missing
+- pureftpd_sni_plugin: no PEM files (and no warnings) without /etc/ssl/private
+
+Two template bug fixes found on the way (independent of FreeBSD):
+- nginx vhost: php_fpm_chroot was tested for 'y' in only some locations
+- nginx vhost: the nginx_cgi_socket server setting was ignored
+
+Tested on FreeBSD 15.1 (installer, update, the acceptance suite of the
+FreeBSD port). On Linux: php -l of every changed file, and the whole
+series (merge requests 1 to 3) on Debian 13 against the unpatched
+release, both from the same snapshot: installer, update.php, websites,
+SSL, FTPS, shell users (jailkit), cron, databases, DNS, mail, backup and
+restore, delete. Both pass, and the generated configuration is identical
+except for the template fixes above and the Apache init script name,
+which the installer now writes (apache2, which was the fallback before).
