@@ -49,6 +49,37 @@ class software_update_plugin {
 		global $app;
 		//* Register for actions
 		$app->plugins->registerAction('os_update', $this->plugin_name, 'os_update');
+		$app->plugins->registerAction('ispc_update', $this->plugin_name, 'ispc_update');
+	}
+
+	/*
+	 * ISPConfig update (System > Remote Actions > Do ISPConfig-Update), FreeBSD only: the
+	 * package ispconfig-installer (sysutils/ispconfig-installer) makes a boot environment,
+	 * upgrades itself and runs update.php with the new release. It runs detached, as
+	 * update.php replaces this server code and restarts the services. The server marks the
+	 * action ok when this returns (raiseAction knows ok, warning and error); the script sets
+	 * it back to pending ("running") and writes its result when it ends. Linux:
+	 * ispconfig_update.sh by hand.
+	 */
+	public function ispc_update($action_name, $data) {
+		global $app, $conf;
+
+		$app->uses('system');
+		$rec = $app->dbmaster->queryOneRecord("SELECT action_id FROM sys_remoteaction WHERE server_id = ? AND action_type = 'ispc_update' AND action_state = 'pending' ORDER BY action_id LIMIT 1", $conf['server_id']);
+		if(!is_array($rec)) return 'error';
+		$installer = '/usr/local/sbin/ispconfig-installer';
+		if(!$app->system->is_freebsd() || !is_executable($installer)) {
+			$app->dbmaster->query("UPDATE sys_remoteaction SET response = ? WHERE action_id = ?", 'error: needs FreeBSD with the package ispconfig-installer (pkg install ispconfig-installer)', $rec['action_id']);
+			return 'error';
+		}
+		$app->system->exec_safe('daemon -f ? panel-update --action ?', $installer, $rec['action_id']);
+		if($app->system->last_exec_retcode() != 0) {
+			$app->dbmaster->query("UPDATE sys_remoteaction SET response = ? WHERE action_id = ?", 'error: ispconfig-installer did not start', $rec['action_id']);
+			return 'error';
+		}
+		$app->dbmaster->query("UPDATE sys_remoteaction SET response = ? WHERE action_id = ?", 'started (log: /var/log/ispconfig-installer.log)', $rec['action_id']);
+		$app->log('ISPConfig update started (ispconfig-installer panel-update, action '.$rec['action_id'].')', LOGLEVEL_DEBUG);
+		return 'ok';
 	}
 
 	/*
