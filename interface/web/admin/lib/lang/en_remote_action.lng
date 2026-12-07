@@ -17,4 +17,7 @@ $wb['osupdate_time_txt'] = 'Time';
 $wb['osupdate_state_txt'] = 'State';
 $wb['osupdate_response_txt'] = 'Result';
 $wb['osupdate_none_txt'] = 'none';
+$wb['do_ispcupdate_desc_freebsd'] = 'This action updates the package ispconfig-installer and then ISPConfig (update.php: services and crontab reconfigured, a backup in /var/backup) at your selected server. A boot environment is created first: if the update goes wrong, activate it (bectl activate) and reboot.<br><br><strong>USE THIS AT YOUR OWN RISK!</strong>';
+$wb['ispcupdate_last_txt'] = 'Last ISPConfig update';
+$wb['ispcupdate_running_txt'] = 'running';
 ?>
