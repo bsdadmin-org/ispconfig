@@ -1,4 +1,4 @@
-#!/usr/bin/php
+#!/usr/bin/env php
 <?php
 #
 # ispc-import-csv-email.php: import email accounts from csv into ispconfig
