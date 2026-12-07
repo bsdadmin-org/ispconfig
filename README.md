@@ -14,6 +14,86 @@ setting, or a FreeBSD-only dist file.
 This `main` branch holds only this README and the cover letters. The code
 is on the branches below.
 
+## Installing
+
+The branch `3.3/upstream/3-freebsd` is the complete patched ISPConfig
+3.3.3p2: clone it and run the installer. The full guide is
+[`docs/INSTALL-FreeBSD.md`](https://github.com/bsdadmin-org/ispconfig/blob/3.3/upstream/3-freebsd/docs/INSTALL-FreeBSD.md)
+on that branch; this is the short version for a single server.
+
+You need FreeBSD 15.x, amd64, with root on ZFS, on a fresh server.
+
+1. Set a fully qualified host name. The installer takes it from `hostname -f`.
+
+   ```sh
+   sysrc hostname=server.example.com && hostname server.example.com
+   echo "<server address> server.example.com server" >> /etc/hosts
+   ```
+
+2. Install the packages. The installer configures what is installed, but
+   installs nothing itself. This is the default set, nginx and MySQL 8.4:
+
+   ```sh
+   pkg install bash sudo git curl wget rsync acme.sh nginx fcgiwrap perl5 p5-TimeDate \
+       php85 php85-extensions php85-mysqli php85-pdo_mysql php85-curl php85-gd \
+       php85-mbstring php85-intl php85-zip php85-soap php85-bcmath php85-gettext \
+       php85-fileinfo php85-sockets php85-zlib php85-ftp php85-pcntl \
+       mysql84-server postfix-mysql dovecot24-mysql dovecot24-pigeonhole-mysql \
+       rspamd redis clamav bind920 awstats zip pigz 7-zip
+   ```
+
+   - For Apache, install `apache24` in place of `nginx fcgiwrap`.
+   - For Fetchmail, add `py312-getmail6`.
+   - MariaDB and FTP need packages built in poudriere; see the guide.
+
+3. Create the ZFS datasets. `/var/www` is required for the website quotas.
+
+   ```sh
+   zfs create -o mountpoint=/var/www    -o setuid=off zroot/var/www
+   zfs create -o mountpoint=/var/vmail  -o setuid=off -o exec=off zroot/var/vmail
+   zfs create -o mountpoint=/var/backup -o setuid=off -o exec=off zroot/var/backup
+   ```
+
+4. Start MySQL and give root a password. The installer asks for it.
+
+   ```sh
+   service mysql-server onestart
+   mysql -u root -e "ALTER USER root@localhost IDENTIFIED BY 'choose-a-password';"
+   ```
+
+5. Get the code and run the installer, with the default umask 022:
+
+   ```sh
+   git clone -b 3.3/upstream/3-freebsd https://github.com/bsdadmin-org/ispconfig.git /root/ispconfig3_install
+   cd /root/ispconfig3_install/install
+   umask 022
+   php -q install.php
+   ```
+
+6. Log in to the panel at `https://server.example.com:8080` as `admin`, with
+   the password you gave the installer.
+
+**The firewall.** Without an `/etc/pf.conf`, the installer writes one,
+enables pf and starts it. It blocks everything incoming except SSH and the
+panel. Websites, mail and DNS are reachable from outside only after you add
+a firewall record in System > Firewall; its default port list opens them.
+Keep 22 and 8080 in that list. An existing pf.conf is never changed: the
+installer prints the two anchor lines it needs.
+
+**Updates.** Keep `/root/ispconfig3_install` and update ISPConfig from it.
+The branch is rewritten whenever the series is revised for review, so reset
+to it instead of pulling:
+
+```sh
+cd /root/ispconfig3_install
+git fetch origin && git reset --hard origin/3.3/upstream/3-freebsd
+cd install && php -q update.php
+```
+
+The stock `ispconfig_update.sh` downloads upstream releases, which have no
+FreeBSD support. System > Remote Actions > Do OS-Update updates FreeBSD and
+the packages.
+
 ## Branches
 
 | Branch | Based on | Commits | Contents |
@@ -124,7 +204,8 @@ These are the choices most worth questioning.
   (zone transfers, NOTIFY, a secondary zone, DNSSEC), databases, the pf
   firewall, `update.php` run twice, a reboot, and Do OS-Update.
   - The current series (`bf5a586`, 92 commits) passed with nginx and
-    MySQL 8.4 on 2026-12-01.
+    Apache 2.4 on MySQL 8.4 on 2026-12-07, including a real FreeBSD
+    patch-level update through Do OS-Update.
   - Earlier states of the series also passed with Apache 2.4 and with
     MariaDB 11.4.
 - **A public FreeBSD 15.1 server with a pkgbase base system,** in use
