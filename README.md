@@ -103,9 +103,17 @@ the packages.
 | `3.3/upstream/2-abstraction` | `3.3/upstream/1-portable` | 52 | OS abstraction for the installer and the server plugins |
 | `3.3/upstream/3-freebsd` | `3.3/upstream/2-abstraction` | 23 | FreeBSD dist config, installer class, templates, guide |
 
-Each stage has a pull request against the previous one, so each can be
-reviewed on its own. The cover letters in [`cover-letters/`](cover-letters/)
-describe every stage in detail.
+Each stage builds on the previous one and can be reviewed on its own, as
+a diff against the previous branch:
+
+- [Stage 1 against the release](https://github.com/bsdadmin-org/ispconfig/compare/vendor/3.3.3p2...3.3/upstream/1-portable)
+- [Stage 2 against stage 1](https://github.com/bsdadmin-org/ispconfig/compare/3.3/upstream/1-portable...3.3/upstream/2-abstraction)
+- [Stage 3 against stage 2](https://github.com/bsdadmin-org/ispconfig/compare/3.3/upstream/2-abstraction...3.3/upstream/3-freebsd)
+
+The cover letters in [`cover-letters/`](cover-letters/) describe every
+stage in detail. There are no pull requests yet: ISPConfig's code is not on
+GitHub yet. Once it is, the stages will be opened there as pull requests,
+one per stage (see below).
 
 ### 1. Portable fixes
 
@@ -233,8 +241,8 @@ is expected soon, 4.0 next year), the series is ported to it:
 - New branches `vendor/<version>` and `<major.minor>/upstream/*`. The
   branches for earlier versions stay as they were tested.
 - The full test suite runs again on the ported series.
-- A `git range-diff` against the previous port is attached to the pull
-  requests, so reviewers only read what changed.
+- A `git range-diff` against the previous port is published with it, so
+  reviewers only read what changed.
 
 Once ISPConfig's own GitHub repository is available, the series will be
 rebased onto its development branch, and the pull requests will be opened
