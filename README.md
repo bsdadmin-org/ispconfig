@@ -1,297 +1,339 @@
 # ISPConfig on FreeBSD
 
-This repository holds a port of [ISPConfig](https://www.ispconfig.org/) to
-FreeBSD 15, offered to the ISPConfig project for review and inclusion
-upstream. The ISPConfig installer runs on FreeBSD, and the installed
-ISPConfig manages the services there: websites, mail, DNS, databases,
-shell users, cron jobs, backups and the firewall.
+[ISPConfig](https://www.ispconfig.org/) is a web hosting control panel. It
+manages websites, email, DNS, databases, shell users and cron jobs on a
+server through a web interface. Officially it runs only on Linux.
 
-The work is a patch series against the **ISPConfig 3.3.3p2** release,
-split into three stages that build on each other. Linux behaviour does not
-change: every FreeBSD code path is behind `system::is_freebsd()`, a server
-setting, or a FreeBSD-only dist file.
+This repository ports ISPConfig 3.3.3p2 to FreeBSD 15. It provides:
 
-This `main` branch holds this README, the cover letters and the FreeBSD
-port `sysutils/ispconfig-installer` (in [`port/`](port/)). The code is on
-the branches below.
+- **A FreeBSD package, `ispconfig-installer`,** that sets up a complete
+  ISPConfig server on a fresh FreeBSD system.
+- **A patch series** against the ISPConfig release, offered to the ISPConfig
+  project for inclusion upstream.
+
+## Requirements
+
+- FreeBSD 15.x on amd64
+- Root file system on ZFS (website quotas use ZFS user quotas)
+- A fresh server: ISPConfig configures the web, mail and DNS servers itself
+- A fully qualified host name, such as `server.example.com`
 
 ## Installing
 
-You need FreeBSD 15.x, amd64, with root on ZFS, on a fresh server.
-
-1. Set a fully qualified host name. The installer takes it from `hostname -f`.
+1. **Set the host name.** The installer reads it with `hostname -f`.
 
    ```sh
-   sysrc hostname=server.example.com && hostname server.example.com
-   echo "<server address> server.example.com server" >> /etc/hosts
+   sysrc hostname=server.example.com
+   hostname server.example.com
+   echo "192.0.2.10 server.example.com server" >> /etc/hosts
    ```
 
-2. Install the package `ispconfig-installer`:
+   Use the server's own address in place of `192.0.2.10`.
+
+2. **Install the package.**
 
    ```sh
    pkg add https://github.com/bsdadmin-org/ispconfig/releases/download/3.3.3p2-freebsd.1/ispconfig-installer-3.3.3.p2_1.pkg
    ```
 
-   Installing the package does not install ISPConfig yet. It only adds the
-   installer, and pkg then shows a message telling you to run it.
+   This adds only the installer, not ISPConfig itself. When pkg finishes,
+   it shows a message telling you to run the installer.
 
-3. Follow that message: run the installer as root.
+3. **Run the installer, as that message says.**
 
    ```sh
    ispconfig-installer
    ```
 
-   It asks what to install (see below), then installs the packages and
-   ISPConfig. With the defaults this took about 7 minutes on a test
-   server; when it has to build the mail packages, about half an hour.
+   It asks the questions below, shows a summary and waits for you to
+   confirm. Then it installs everything and runs the ISPConfig installer.
+   With the suggested answers this took about 7 minutes on a test server.
 
-4. Log in to the panel at `https://server.example.com:8080` as `admin`, with
-   the password you gave the script.
+4. **Log in** at `https://server.example.com:8080` as `admin`, with the
+   panel password you gave the installer. If the host name's DNS record
+   points to the server, the panel has a Let's Encrypt certificate.
+   Otherwise it uses a self-signed one, and the browser warns about it.
 
-The package holds the patched ISPConfig and the `ispconfig-installer`
-script, and nothing else: it has no dependencies. The script asks what to
-install and then does everything: the packages, the ZFS datasets, the
-database, and the ISPConfig installer itself. It offers:
+### The installer's questions
 
-- **PHP:** every stable version the FreeBSD package repository has;
-  default the newest.
-- **Database:** MySQL or MariaDB, every stable version the repository has;
-  default MySQL 8.4.
-- **Web server:** nginx (default) or Apache 2.4.
-- **Mail, DNS, Fetchmail, AWStats:** each can be left out.
-- **Relay with a login (SASL)** for outgoing mail through a smarthost.
+Press Enter to accept the suggestion shown in brackets.
 
-FreeBSD's binary Postfix and Dovecot packages link against the MySQL 8.4
-client. Another database, or relay SASL, needs them built locally: the
-script then sets up poudriere and builds them. It says so and asks first.
-That build took 18 minutes on a 4-core VM. Your answers are saved in
-`/usr/local/etc/ispconfig-installer.conf`.
+| Question | Choices | Suggested |
+| --- | --- | --- |
+| PHP version | every stable PHP the FreeBSD package repository has (`php82` to `php85` in December 2026) | the newest |
+| Web server | nginx or Apache 2.4 | nginx |
+| Database server | every MySQL and MariaDB version the repository has | MySQL 8.4 |
+| Mail server: Postfix, Dovecot, Rspamd, ClamAV | yes or no | yes |
+| Fetchmail with getmail6 (fetches mail from external accounts) | yes or no | yes |
+| Relay host with a login (Postfix with SASL) | yes or no | no |
+| DNS server: BIND, authoritative | yes or no | yes |
+| Website statistics: AWStats | yes or no | yes |
+| Database root password, panel password of `admin` | | |
 
-For an unattended install, `ispconfig-installer -y` takes the defaults, and
-`-f <file>` reads answers from a file of shell assignments:
-`PHP=php85`, `WEB=nginx` or `apache24`, `DB=mysql84-server` (any server
-package `ispconfig-installer versions` lists), `MAIL`, `FETCHMAIL`, `SASL`,
-`DNS`, `AWSTATS` (`y` or `n`), `DB_ROOT_PW`, `ADMIN_PW`. Passwords that are
-not given are generated and saved in `/root/ispconfig-installer.passwords`.
+`ispconfig-installer versions` lists the PHP and database versions on offer
+without installing anything.
 
-`pkg delete ispconfig-installer` removes the script and its copy of
-ISPConfig, never the installed ISPConfig or its services.
+**When the installer compiles.** FreeBSD's ready-made Postfix and Dovecot
+packages are built against MySQL 8.4, and their Postfix can't log in to a
+relay host. If you choose another database or a relay host with a login,
+the installer builds Postfix, Dovecot and Pigeonhole itself with
+[poudriere](https://man.freebsd.org/poudriere). It sets poudriere up,
+downloads the FreeBSD release and the ports tree (about 1 GB), and
+compiles. On a 4-core test server the whole installation then took about
+half an hour. The installer marks these choices in its menu and says so
+again in the summary before it starts.
 
-**The firewall.** Without an `/etc/pf.conf`, the installer writes one,
-enables pf and starts it. It blocks everything incoming except SSH and the
-panel. Websites, mail and DNS are reachable from outside only after you add
-a firewall record in System > Firewall; its default port list opens them.
-Keep 22 and 8080 in that list. An existing pf.conf is never changed: the
-installer prints the two anchor lines it needs.
+### What the installer sets up
 
-**Updates.** System > Remote Actions in the panel:
+- **Packages:** the PHP version with the extensions ISPConfig needs, the
+  web server, the database server, and the services you chose. Also
+  acme.sh for Let's Encrypt, and bash, sudo, git, rsync, zip, pigz and
+  7-zip.
+- **ZFS datasets** for `/var/www` (websites), `/var/vmail` (mailboxes) and
+  `/var/backup`, unless these directories already exist and hold files.
+- **The database server,** started, with the root password you gave.
+- **ISPConfig** itself, by running its installer: the panel on port 8080
+  and the configuration of every service.
+- **DNS resolution:** BIND answers only for the zones hosted on the server.
+  The server itself resolves through `local_unbound` from the base system.
+- **A firewall,** if the server has no `/etc/pf.conf` yet (see below).
 
-- **Do OS-Update** updates FreeBSD (`freebsd-update` or pkgbase), rebuilds
-  the locally built packages and upgrades all packages.
-- **Do ISPConfig-Update** upgrades the package `ispconfig-installer` and
-  runs ISPConfig's `update.php` from it.
+Your answers are saved in `/usr/local/etc/ispconfig-installer.conf`, and
+updates use them again. The installer's log is
+`/var/log/ispconfig-installer.log`.
 
-Both first create a boot environment (`ispconfig-os-update_<date>` or
-`ispconfig-update_<date>`; the newest five are kept). It holds `/usr/local`,
-`/etc` and the database. If an update goes wrong, go back with
-`bectl activate <name>` and a reboot. Websites, mailboxes and logs are on
-their own datasets and are not rolled back.
+### The firewall
 
-Until the port is in FreeBSD's ports tree, no package repository carries
-`ispconfig-installer`, so Do ISPConfig-Update finds no new package. For a
-new release, install its package with `pkg add <URL of the release>`
-first, then run Do ISPConfig-Update.
+If the server has no `/etc/pf.conf`, the installer writes one, enables pf
+and starts it. Incoming connections are then blocked, except SSH and the
+panel. To open the web, mail and DNS ports, add a firewall record in the
+panel under System > Firewall. Check its suggested port list before you
+save it: it comes from ISPConfig and also opens MySQL (3306) and FTP ports,
+which this server doesn't need. Keep 22 and 8080 in the list.
 
-**From the port.** The port's files are in
-[`port/sysutils/ispconfig-installer`](port/sysutils/ispconfig-installer).
-Copy them into a ports tree and build the package there:
+If `/etc/pf.conf` exists, it is left unchanged and pf is not enabled. The
+installer prints the two anchor lines to add to it for the panel's
+firewall rules.
+
+### Unattended installation
+
+`ispconfig-installer -y` takes every suggested answer without asking.
+Answers can also come from a file of shell variable assignments, given with
+`-f`:
 
 ```sh
-cp -R port/sysutils/ispconfig-installer /usr/ports/sysutils/
-cd /usr/ports/sysutils/ispconfig-installer && make install clean
+cat > /root/answers <<'EOF'
+PHP=php85
+WEB=apache24
+DB=mysql84-server
+MAIL=y
+FETCHMAIL=y
+SASL=n
+DNS=y
+AWSTATS=y
+EOF
+ispconfig-installer -y -f /root/answers
 ```
 
-**Without the package.** The branch `3.3/upstream/3-freebsd` is the complete
-patched ISPConfig. `docs/INSTALL-FreeBSD.md` on that branch describes the
-manual install: the packages, datasets and database, then `php -q
-install.php`.
+The file can also set `DB_ROOT_PW` and `ADMIN_PW`, the database root and
+panel passwords. Without them the installer generates both and saves them
+in `/root/ispconfig-installer.passwords`.
 
-## Branches
+## Updating
+
+Both updates run from the panel under System > Remote Actions.
+
+- **Do OS-Update** updates FreeBSD (with `freebsd-update`, or with pkg on
+  a base system installed as packages), rebuilds the mail packages if the
+  installer compiled them, and upgrades all packages. If FreeBSD itself
+  changed, the server reboots a minute later.
+- **Do ISPConfig-Update** upgrades the package `ispconfig-installer` and
+  updates ISPConfig to the release it contains.
+
+Each page shows the result of the last update for every server.
+
+**Rolling back.** Before changing anything, both updates create a ZFS boot
+environment, named `ispconfig-os-update_<date>` or
+`ispconfig-update_<date>`. The newest five are kept. A boot environment
+holds the system, `/usr/local`, `/etc` and the databases. Websites,
+mailboxes and logs are on their own datasets and are not rolled back. To
+undo an update:
+
+```sh
+bectl list
+bectl activate ispconfig-update_20261207-183002
+shutdown -r now
+```
+
+**New releases.** Until `ispconfig-installer` is in the FreeBSD ports
+tree, no package repository carries it, so Do ISPConfig-Update finds no
+new package. Install a new release with `pkg add` and the package URL from
+[Releases](https://github.com/bsdadmin-org/ispconfig/releases), then run
+Do ISPConfig-Update. Don't use ISPConfig's own `ispconfig_update.sh`: it
+downloads releases from ispconfig.org, which have no FreeBSD support.
+
+## Removing the installer
+
+`pkg delete ispconfig-installer` removes the installer and its copy of
+ISPConfig. The installed ISPConfig and its services keep running.
+
+## What works on FreeBSD
+
+| Area | On FreeBSD |
+| --- | --- |
+| Websites | nginx or Apache 2.4 (event MPM), PHP through php-fpm, one PHP version per server; CGI scripts run as `www` |
+| SSL | Let's Encrypt with acme.sh |
+| Databases | MySQL or MariaDB |
+| Email | Postfix, Dovecot 2.4 with Sieve (Pigeonhole), Rspamd with Redis, ClamAV, DKIM; submission on ports 587 and 465, no login on port 25 |
+| Fetchmail | getmail6 |
+| DNS | BIND, DNSSEC, primary and secondary zones |
+| Website quotas | ZFS user quotas |
+| File transfer | SFTP through shell users; there is no FTP server |
+| Shell users | SFTP-only, or a shell in a chroot of the website (like jailkit on Linux) |
+| Cron jobs | full, or in the chroot of the website |
+| Firewall | pf |
+| Statistics | AWStats |
+| Backups | websites and databases, with restore |
+
+**Not available on FreeBSD:** FTP (pure-ftpd), Mailman, Courier, Amavisd,
+MyDNS, Squid, XMPP, jailkit itself (replaced by FreeBSD's own chroot
+environments), OpenVZ, Apache suexec and mod_fcgid, UFS quotas, several PHP
+versions side by side. Multiserver setups and PowerDNS are untested.
+
+The full guide, including a manual installation without the package, is
+[`docs/INSTALL-FreeBSD.md`](https://github.com/bsdadmin-org/ispconfig/blob/3.3/upstream/3-freebsd/docs/INSTALL-FreeBSD.md).
+
+## Building the package from the port
+
+The FreeBSD port is in [`port/sysutils/ispconfig-installer`](port/sysutils/ispconfig-installer).
+To build the package yourself from a ports tree:
+
+```sh
+git clone https://github.com/bsdadmin-org/ispconfig.git /tmp/ispconfig
+cp -R /tmp/ispconfig/port/sysutils/ispconfig-installer /usr/ports/sysutils/
+cd /usr/ports/sysutils/ispconfig-installer
+make install clean
+```
+
+The port downloads the patched ISPConfig from the tag `3.3.3p2-freebsd.1`
+of this repository. It will be submitted to the FreeBSD ports tree.
+
+## The patch series
+
+This part is for ISPConfig developers and reviewers.
+
+The port is a patch series against the ISPConfig 3.3.3p2 release, in three
+stages that build on each other. **Linux behaviour does not change:** every
+FreeBSD code path is behind `system::is_freebsd()`, a server setting, or a
+FreeBSD-only file.
 
 | Branch | Based on | Commits | Contents |
 | --- | --- | --- | --- |
-| `vendor/3.3.3p2` | – | 1 | The pristine ISPConfig 3.3.3p2 release tarball, unchanged |
+| `vendor/3.3.3p2` | | 1 | The ISPConfig 3.3.3p2 release, unchanged |
 | `3.3/upstream/1-portable` | `vendor/3.3.3p2` | 19 | Portable fixes |
-| `3.3/upstream/2-abstraction` | `3.3/upstream/1-portable` | 54 | OS abstraction for the installer and the server plugins |
-| `3.3/upstream/3-freebsd` | `3.3/upstream/2-abstraction` | 23 | FreeBSD dist config, installer class, templates, guide |
+| `3.3/upstream/2-abstraction` | `3.3/upstream/1-portable` | 54 | OS abstraction and FreeBSD server code |
+| `3.3/upstream/3-freebsd` | `3.3/upstream/2-abstraction` | 23 | FreeBSD installer files, templates and guide |
 
-The tag `3.3.3p2-freebsd.1` marks the state of `3.3/upstream/3-freebsd` that
-the package `ispconfig-installer-3.3.3.p2_1` is built from.
-
-Each stage builds on the previous one and can be reviewed on its own, as
-a diff against the previous branch:
+Each stage reads best as a diff against the one before:
 
 - [Stage 1 against the release](https://github.com/bsdadmin-org/ispconfig/compare/vendor/3.3.3p2...3.3/upstream/1-portable)
 - [Stage 2 against stage 1](https://github.com/bsdadmin-org/ispconfig/compare/3.3/upstream/1-portable...3.3/upstream/2-abstraction)
 - [Stage 3 against stage 2](https://github.com/bsdadmin-org/ispconfig/compare/3.3/upstream/2-abstraction...3.3/upstream/3-freebsd)
 
-The cover letters in [`cover-letters/`](cover-letters/) describe every
-stage in detail. There are no pull requests yet: ISPConfig's code is not on
-GitHub yet. Once it is, the stages will be opened there as pull requests,
-one per stage (see below).
+The cover letters in [`cover-letters/`](cover-letters/) describe each stage
+in detail. ISPConfig's code is not on GitHub yet. Once it is, each stage
+will be opened there as a pull request.
 
-### 1. Portable fixes
+**Stage 1, portable fixes.** Scripts and templates no longer depend on GNU
+tools, the group name `root`, `/proc` or `/run`. Each replacement is POSIX
+or already present on every supported Linux distribution. The stage also
+has two nginx template fixes that are independent of FreeBSD. It is the
+smallest stage and the easiest to merge.
 
-The scripts and templates no longer need GNU coreutils, the group name
-`root`, `/proc` or `/run`. Every replacement is POSIX or already present
-on every supported Linux distribution. Also two nginx template bug fixes
-that are independent of FreeBSD.
+**Stage 2, OS abstraction.** The installer and the server plugins call new
+methods of the system class (`server/lib/classes/system.inc.php`) instead
+of Linux commands: users and groups, quotas, mounts, file flags, services,
+monitor data, network settings, mail paths. Each method keeps the Linux
+commands unchanged and adds a FreeBSD branch. Every new shell call goes
+through `exec_safe()` with `?` placeholders. The stage also holds the
+FreeBSD-only server code: the chroot environments for shell users and cron
+jobs, the pf firewall, Do OS-Update and Do ISPConfig-Update. The only
+change to the core is an optional `$first` argument to `registerEvent()`,
+with the old behaviour as the default.
 
-These are the smallest changes and the easiest to merge.
+**Stage 3, FreeBSD files.** New files only:
+`install/dist/conf/freebsd15.conf.php`, `install/dist/lib/freebsd.lib.php`,
+the templates in `install/dist/tpl/freebsd/`, the FreeBSD uninstaller and
+the guide. The one change to an existing file is the FreeBSD dispatch in
+`uninstall.php`. The package is built from this branch, at the tag
+`3.3.3p2-freebsd.1`.
 
-### 2. OS abstraction
+### Design decisions worth questioning
 
-The installer and the server plugins call new methods of the system class
-(`server/lib/classes/system.inc.php`) instead of Linux commands directly:
-users and groups, quotas, mounts, file flags, services, monitor data,
-network settings, mail paths. Each method keeps the existing Linux
-commands in its Linux branch and adds a FreeBSD branch. Every new shell
-call goes through `exec_safe()` with `?` placeholders.
-
-This stage also holds the FreeBSD-only server code: the chroot
-environments for jailed shell users and cron jobs, the pf firewall backend,
-Do OS-Update with `freebsd-update` or pkgbase, and Do ISPConfig-Update
-through `ispconfig-installer` (upstream queues this action but never runs
-it). The only change to the
-core is an optional `$first` argument to `registerEvent()`, default
-unchanged. The cover letter suggests where this stage could be split
-further.
-
-### 3. FreeBSD dist files
-
-New files only: `install/dist/conf/freebsd15.conf.php`,
-`install/dist/lib/freebsd.lib.php`, `install/dist/tpl/freebsd/`, the
-FreeBSD uninstaller and `docs/INSTALL-FreeBSD.md`. The one change to an
-existing file is the FreeBSD dispatch in `uninstall.php`.
-
-## What is supported on FreeBSD
-
-See `docs/INSTALL-FreeBSD.md` on the `3.3/upstream/3-freebsd` branch for
-the full guide.
-
-| Area | FreeBSD |
-| --- | --- |
-| Release | FreeBSD 15.x, amd64, root on ZFS; `freebsd-update` or pkgbase |
-| Web server | nginx (default) or Apache 2.4 (event MPM), PHP through php-fpm (one version per server, any the repository has) |
-| Database | MySQL (default 8.4) or MariaDB, any version the repository has |
-| Mail | Postfix, Dovecot 2.4 with Pigeonhole, Rspamd with Redis, ClamAV; getmail6 for Fetchmail |
-| DNS | BIND 9.20, authoritative only, DNSSEC; `local_unbound` resolves for the server |
-| Website quota | ZFS user quotas (`userquota@`) |
-| Shell users | SFTP-only, or jailed in a chroot environment of the website |
-| Cron jobs | full, or chrooted |
-| File transfer | SFTP through the shell users; no FTP |
-| Firewall | pf, rules in an anchor written by ISPConfig |
-| Statistics, SSL | AWStats, acme.sh |
-
-Not supported: Mailman, Courier, Amavisd, MyDNS, Squid, XMPP, OpenVZ,
-Apache suexec and mod_fcgid.
-
-## Design decisions to review
-
-These are the choices most worth questioning.
-
-- **Jailed shell users.** They use ISPConfig's existing *Jailkit* chroot
-  setting, the Jailkit tab of the server config and the
-  `600-jailkit_maintenance` cron job, so the database schema and the
-  interface stay unchanged. On FreeBSD these settings are carried out by
-  new code (`server/lib/classes/jail.inc.php`), not by the jailkit tools.
-  The chroot is the website's document root, as with jailkit. The userland
-  is nullfs-mounted read-only from one shared base template, built from
-  the running FreeBSD release. sshd chroots jailed users on port 22,
-  and chrooted cron jobs run through `chroot(8)`. Isolation is the same as
-  jailkit on Linux: shared network and process table. The panel's
-  "Jailkit chrooted applications" field is the template's package list.
+- **Shell users in chroot environments.** They use ISPConfig's existing
+  jailkit settings, so the database and the panel are unchanged, but on
+  FreeBSD new code (`server/lib/classes/jail.inc.php`) carries them out
+  instead of the jailkit tools. As with jailkit, the chroot is the
+  website's document root. The userland is mounted read-only (nullfs) from
+  one shared template built from the running FreeBSD release. sshd chroots
+  these users on port 22, and their cron jobs run through `chroot(8)`. The
+  isolation equals jailkit on Linux: network and process table are shared.
 - **ZFS only.** Website quotas use `zfs userquota@`. UFS quotas are not
   supported.
 - **pf firewall.** ISPConfig writes its rules into the anchor
-  `ispconfig/firewall`, loaded only after a syntax check. The installer
-  never edits an existing `/etc/pf.conf`: it prints the lines the file
-  needs. When there is no pf.conf, it writes a default one and enables pf.
-- **DNS split.** BIND serves the hosted zones only (`recursion no`).
-  `local_unbound` from the base system is the server's resolver, so a
-  client zone such as `gmail.com` can't hijack the server's own lookups.
-- **MySQL 8.4 by default.** FreeBSD's binary Postfix and Dovecot packages
-  link against the MySQL 8.4 client. Other databases work with mail
-  packages built in poudriere, which `ispconfig-installer` does. The installer moves the MySQL socket out of `/tmp`, because
-  the chroot environments mount its directory.
+  `ispconfig/firewall` and loads them only after a syntax check. It never
+  edits an existing `/etc/pf.conf`.
+- **DNS split.** BIND serves only the hosted zones (`recursion no`), and
+  `local_unbound` resolves for the server. A client's zone such as
+  `gmail.com` therefore can't redirect the server's own lookups.
+- **MySQL 8.4 by default,** because FreeBSD's binary mail packages link its
+  client. The installer moves the MySQL socket out of `/tmp`, because the
+  chroot environments mount its directory.
 - **Mail submission.** Ports 587 and 465 are enabled for authenticated
-  clients, and SMTP AUTH is turned off on port 25. This is FreeBSD only;
-  on Linux it stays the admin's choice.
+  clients, and port 25 offers no login. This applies to FreeBSD only; on
+  Linux it remains the administrator's choice.
 
-## Testing
+### Testing
 
-- **FreeBSD 15.1** (a lab VM, rolled back to a ZFS snapshot before every
-  run): a scripted acceptance suite runs from a fresh install to the
-  uninstaller. It covers the installer, the website lifecycle (SSL, FTP,
-  SFTP, jailed shell users, chrooted cron, backup and restore, rename,
-  delete, nothing left behind), mail (delivery, relay only with
-  authentication, TLS ports, spam, ClamAV, DKIM, quotas, Fetchmail), DNS
-  (zone transfers, NOTIFY, a secondary zone, DNSSEC), databases, the pf
-  firewall, `update.php` run twice, a reboot, Do OS-Update and Do
-  ISPConfig-Update.
-  - The current series (96 commits) passed on 2026-12-07, installed through
-    the package `ispconfig-installer`: with nginx and Apache 2.4 on MySQL
-    8.4, and from a bare FreeBSD 15.1 with MariaDB 12.3 and relay SASL,
-    with the mail packages built in poudriere. Both included a real
-    FreeBSD patch-level update through Do OS-Update.
-  - Earlier states of the series also passed with Apache 2.4 and with
-    MariaDB 11.4.
-- **A public FreeBSD 15.1 server with a pkgbase base system,** in use
-  since 2026-11-23. This found several installer issues that are now
-  fixed. A Let's Encrypt certificate was issued there, and Do OS-Update
-  upgraded it.
-- **Linux regression on Debian 13** (series of 2026-11-23, 79 commits):
-  the unpatched and the patched release were installed from the same
-  snapshot and compared. Both passed the same tests, and the generated
-  configuration is identical apart from the intended template fixes and
-  the Apache init script name, which the installer now writes. A switch
-  from Apache to nginx also passed.
-- **Security review:** every new shell call goes through `exec_safe()`
-  with placeholders, and root's file writes into the chroot environments
-  refuse symlinks.
+- **FreeBSD 15.1, lab server,** rolled back to a ZFS snapshot before every
+  run. A scripted acceptance suite goes from installation to removal:
+  websites (SSL, SFTP, chrooted shell users and cron jobs, backup and
+  restore, rename, delete, nothing left behind), mail (delivery, relay only
+  with a login, TLS, spam, ClamAV, DKIM, quotas, Fetchmail), DNS (zone
+  transfers, NOTIFY, secondary zones, DNSSEC), databases, the firewall,
+  `update.php` twice, a reboot, Do OS-Update and Do ISPConfig-Update. On
+  2026-12-07 the current series passed it, installed through the package:
+  with nginx and Apache on MySQL 8.4, and from a bare FreeBSD 15.1 with
+  MariaDB 12.3 and a compiled Postfix with SASL. Both runs included a real
+  FreeBSD patch-level update through Do OS-Update. The released package
+  was also installed on a bare FreeBSD 15.1 exactly as described above.
+- **A public FreeBSD 15.1 server** with a base system installed as
+  packages, in use since 2026-11-23. It found several installer bugs,
+  since fixed. Let's Encrypt and Do OS-Update work there.
+- **Linux, Debian 13:** the unpatched and the patched release were
+  installed from the same snapshot and tested the same way. Both passed,
+  and the generated configuration is identical apart from the intended
+  template fixes and the name of the Apache init script.
+- **Security review:** all new shell calls use `exec_safe()` placeholders,
+  and root's file writes into the chroot environments refuse symlinks.
 
-The test scripts are specific to the lab and are not part of this
-repository.
+The test scripts depend on the lab and are not in this repository.
 
-## Future ISPConfig releases
+### Future ISPConfig releases
 
-The series is based on 3.3.3p2. When ISPConfig releases a new version (3.4
-is expected soon, 4.0 next year), the series is ported to it:
+When ISPConfig publishes a new release (3.4 is expected soon), the series
+is ported to it on new branches (`vendor/<version>`,
+`<version>/upstream/*`), tested again, and published with a
+`git range-diff` against the previous port, so reviewers read only what
+changed. The branches for earlier releases stay as they were tested.
 
-- New branches `vendor/<version>` and `<major.minor>/upstream/*`. The
-  branches for earlier versions stay as they were tested.
-- The full test suite runs again on the ported series.
-- A `git range-diff` against the previous port is published with it, so
-  reviewers only read what changed.
-
-Once ISPConfig's own GitHub repository is available, the series will be
-rebased onto its development branch, and the pull requests will be opened
-there from a fork.
-
-Merging stages 1 and 2 early would make every later port much smaller,
-because those are the stages that change existing upstream files. Stage 3
-is almost entirely new files.
-
-For 4.0, we'd like to know early how OS support will be handled, so that
-FreeBSD can be planned in rather than ported afterwards.
-
-| ISPConfig | FreeBSD | State |
-| --- | --- | --- |
-| 3.3.3p2 | 15.1 | Tested, in review |
-| 3.4 | 15.x | Planned after release |
-| 4.0 | – | To be discussed |
+Merging stages 1 and 2 upstream would make every later port much smaller,
+because they are the stages that change existing ISPConfig files. Stage 3
+is almost entirely new files. For ISPConfig 4.0 we would like to plan
+FreeBSD support together with the ISPConfig developers from the start.
 
 ## License
 
-ISPConfig's license (BSD 3-Clause, see `LICENSE` on the code branches).
-The changes are offered under the same license.
+ISPConfig is licensed under the BSD 3-Clause license (see `LICENSE` on the
+code branches). The patches and the port are offered under the same
+license.
