@@ -611,13 +611,24 @@ class installer_base extends stdClass {
 
 	public function get_host_ips() {
 		$out = array();
-		exec('hostname --all-ip-addresses', $ret, $val);
+		exec('hostname --all-ip-addresses 2>/dev/null', $ret, $val);
 		if($val == 0) {
 			if(is_array($ret) && !empty($ret)){
 				$temp = (explode(' ', $ret[0]));
 				foreach($temp as $ip) {
 					$out[] = $ip;
 				}
+			}
+		} else {
+			//* hostname without the GNU option (FreeBSD and the BSDs): the addresses of ifconfig,
+			//* without loopback and link-local ones, like hostname --all-ip-addresses
+			$ret = array();
+			exec('ifconfig -a 2>/dev/null', $ret, $val);
+			foreach($ret as $line) {
+				if(!preg_match('/^\s+inet6?\s+([0-9a-fA-F.:]+)/', $line, $m)) continue;
+				$ip = $m[1];
+				if(!filter_var($ip, FILTER_VALIDATE_IP) || preg_match('/^(127\.|::1$|fe80:)/i', $ip)) continue;
+				$out[] = $ip;
 			}
 		}
 
