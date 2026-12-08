@@ -21,7 +21,14 @@ distribution, and the Linux paths are kept where they exist.
 - the installer detects the server's IP addresses with ifconfig where
   hostname has no --all-ip-addresses (GNU only); Linux unchanged
 
-Two template bug fixes found on the way (independent of FreeBSD):
+Five bug fixes found on the way (independent of FreeBSD):
+- rspamd options.inc: task_timeout 20s; with the default 8 s, current rspamd
+  warns on every start that the MX check (enabled by ISPConfig) may be cut
+- panel and apps vhost (nginx): "http2 on;" on nginx 1.25.1 and newer, as
+  the website vhosts already do; the deprecated "listen ... http2" made
+  nginx warn on every start
+- install.php/update.php: an autoinstall ini file with an empty section
+  ([expert], [update]) caused "Undefined array key" warnings
 - nginx vhost: php_fpm_chroot was tested for 'y' in only some locations
 - nginx vhost: the nginx_cgi_socket server setting was ignored
 

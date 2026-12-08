@@ -33,7 +33,7 @@ This repository ports ISPConfig 3.3.3p2 to FreeBSD 15. It provides:
 2. **Install the package.**
 
    ```sh
-   pkg add https://github.com/bsdadmin-org/ispconfig/releases/download/3.3.3p2-freebsd.1/ispconfig-installer-3.3.3.p2_1.pkg
+   pkg add https://github.com/bsdadmin-org/ispconfig/releases/download/3.3.3p2-freebsd.2/ispconfig-installer-3.3.3.p2_2.pkg
    ```
 
    This adds only the installer, not ISPConfig itself. When pkg finishes,
@@ -79,8 +79,9 @@ relay host. If you choose another database or a relay host with a login,
 the installer builds Postfix, Dovecot and Pigeonhole itself with
 [poudriere](https://man.freebsd.org/poudriere). It sets poudriere up,
 downloads the FreeBSD release and the ports tree (about 1 GB), and
-compiles. On a 4-core test server the whole installation then took about
-half an hour. The installer marks these choices in its menu and says so
+compiles only Postfix, Dovecot and Pigeonhole; their dependencies come as
+ready-made packages. On a 4-core test server the build itself took 3
+minutes. The installer marks these choices in its menu and says so
 again in the summary before it starts.
 
 ### What the installer sets up
@@ -215,7 +216,7 @@ cd /usr/ports/sysutils/ispconfig-installer
 make install clean
 ```
 
-The port downloads the patched ISPConfig from the tag `3.3.3p2-freebsd.1`
+The port downloads the patched ISPConfig from the tag `3.3.3p2-freebsd.2`
 of this repository. It will be submitted to the FreeBSD ports tree.
 
 ## The patch series
@@ -230,9 +231,9 @@ FreeBSD-only file.
 | Branch | Based on | Commits | Contents |
 | --- | --- | --- | --- |
 | `vendor/3.3.3p2` | | 1 | The ISPConfig 3.3.3p2 release, unchanged |
-| `3.3/upstream/1-portable` | `vendor/3.3.3p2` | 19 | Portable fixes |
+| `3.3/upstream/1-portable` | `vendor/3.3.3p2` | 22 | Portable fixes |
 | `3.3/upstream/2-abstraction` | `3.3/upstream/1-portable` | 54 | OS abstraction and FreeBSD server code |
-| `3.3/upstream/3-freebsd` | `3.3/upstream/2-abstraction` | 23 | FreeBSD installer files, templates and guide |
+| `3.3/upstream/3-freebsd` | `3.3/upstream/2-abstraction` | 24 | FreeBSD installer files, templates and guide |
 
 Each stage reads best as a diff against the one before:
 
@@ -247,7 +248,9 @@ will be opened there as a pull request.
 **Stage 1, portable fixes.** Scripts and templates no longer depend on GNU
 tools, the group name `root`, `/proc` or `/run`. Each replacement is POSIX
 or already present on every supported Linux distribution. The stage also
-has two nginx template fixes that are independent of FreeBSD. It is the
+has five bug fixes that are independent of FreeBSD: in the nginx templates
+(including `http2 on;` for nginx 1.25.1 and newer), the autoinstall ini
+reader, and rspamd's `task_timeout`. It is the
 smallest stage and the easiest to merge.
 
 **Stage 2, OS abstraction.** The installer and the server plugins call new
@@ -266,7 +269,7 @@ with the old behaviour as the default.
 the templates in `install/dist/tpl/freebsd/`, the FreeBSD uninstaller and
 the guide. The one change to an existing file is the FreeBSD dispatch in
 `uninstall.php`. The package is built from this branch, at the tag
-`3.3.3p2-freebsd.1`.
+`3.3.3p2-freebsd.2`.
 
 ### Design decisions worth questioning
 
@@ -302,11 +305,12 @@ the guide. The one change to an existing file is the FreeBSD dispatch in
   with a login, TLS, spam, ClamAV, DKIM, quotas, Fetchmail), DNS (zone
   transfers, NOTIFY, secondary zones, DNSSEC), databases, the firewall,
   `update.php` twice, a reboot, Do OS-Update and Do ISPConfig-Update. On
-  2026-12-07 the current series passed it, installed through the package:
-  with nginx and Apache on MySQL 8.4, and from a bare FreeBSD 15.1 with
-  MariaDB 12.3 and a compiled Postfix with SASL. Both runs included a real
-  FreeBSD patch-level update through Do OS-Update. The released package
-  was also installed on a bare FreeBSD 15.1 exactly as described above.
+  2026-12-08 the current series passed it, installed through the package,
+  with nginx and Apache on MySQL 8.4, including a real FreeBSD patch-level
+  update through Do OS-Update. Installs from a bare FreeBSD 15.1 (no pf
+  configuration, no poudriere) with MariaDB 12.3 and a compiled Postfix
+  with SASL print no warnings, write and start the default pf.conf, and
+  link the mail packages against the MariaDB client.
 - **A public FreeBSD 15.1 server** with a base system installed as
   packages, in use since 2026-11-23. It found several installer bugs,
   since fixed. Let's Encrypt and Do OS-Update work there.

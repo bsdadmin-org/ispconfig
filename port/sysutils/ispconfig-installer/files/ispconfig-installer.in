@@ -316,6 +316,16 @@ summary() {
 
 # ---------------------------------------------------------------- poudriere
 
+#* the ABI written out: with ${ABI}, the pkg bootstrap in the build jail got an empty ABI,
+#* failed, and poudriere compiled every dependency instead of fetching it. Fixes the line
+#* in a poudriere.conf an earlier ispconfig-installer wrote.
+poudriere_conf_fix() {
+	_pc=/usr/local/etc/poudriere.conf
+	head -1 $_pc 2>/dev/null | grep -q '^# written by ispconfig-installer' || return 0
+	grep -q '^PACKAGE_FETCH_URL=.*\${ABI}' $_pc || return 0
+	sed -i '' "s|^PACKAGE_FETCH_URL=.*|PACKAGE_FETCH_URL=pkg+https://pkg.FreeBSD.org/$(pkg config ABI)|" $_pc
+	note "poudriere.conf: PACKAGE_FETCH_URL with the ABI $(pkg config ABI)"
+}
 poudriere_setup() {
 	say "Setting up poudriere for the local mail packages ..."
 	run pkg install -y poudriere git || die "pkg install poudriere failed"
@@ -339,20 +349,23 @@ CHECK_CHANGED_OPTIONS=verbose
 CHECK_CHANGED_DEPS=yes
 #* dependencies that need no other options come from the official packages
 PACKAGE_FETCH_BRANCH=$_branch
-PACKAGE_FETCH_URL=pkg+https://pkg.FreeBSD.org/\${ABI}
+PACKAGE_FETCH_URL=pkg+https://pkg.FreeBSD.org/$(pkg config ABI)
 EOF
 	else
 		grep -Eq '^(ZPOOL|NO_ZFS)=' $_pc || die "your $_pc sets neither ZPOOL nor NO_ZFS: set one of them, then run ispconfig-installer again"
 		grep -q '^PACKAGE_FETCH_BRANCH=' $_pc || note "your poudriere.conf has no PACKAGE_FETCH_BRANCH: every dependency is compiled (much longer)"
 	fi
-	mkdir -p /usr/local/poudriere/distfiles
+	poudriere_conf_fix
 	_rel=$(freebsd-version -u | sed 's/-p[0-9]*$//')
 	if ! poudriere jail -l -q -n 2>/dev/null | grep -qx "$PJAIL"; then
-		run poudriere jail -c -j "$PJAIL" -v "$_rel" || die "poudriere jail -c failed"
+		#* thousands of lines of freebsd-update file names: only in the log
+		say "  build jail: FreeBSD $_rel with its patches (a few minutes; log: $LOG) ..."
+		QUIET=1 run poudriere jail -c -j "$PJAIL" -v "$_rel" || die "poudriere jail -c failed: see $LOG"
 	fi
 	if ! poudriere ports -l -q 2>/dev/null | awk '{ print $1 }' | grep -qx "$PTREE"; then
 		if [ "$_branch" = latest ]; then _pb=main; else _pb="$(date +%Y)Q$(( ($(date +%m | sed 's/^0//') - 1) / 3 + 1 ))"; fi
-		run poudriere ports -c -p "$PTREE" -m git+https -B "$_pb" || die "poudriere ports -c failed"
+		say "  ports tree: branch $_pb (log: $LOG) ..."
+		QUIET=1 run poudriere ports -c -p "$PTREE" -m git+https -B "$_pb" || die "poudriere ports -c failed: see $LOG"
 	fi
 }
 
@@ -364,9 +377,14 @@ DEFAULT_VERSIONS+=mysql=$(db_default_version "$DB") php=$_phpv
 EOF
 	[ "$SASL" = y ] && echo 'mail_postfix_SET+=SASL' >> "/usr/local/etc/poudriere.d/${PJAIL}-make.conf"
 	printf '%s\n' mail/postfix@mysql mail/dovecot24@mysql mail/dovecot24-pigeonhole@mysql > "/usr/local/etc/poudriere.d/${PJAIL}-pkglist"
+	#* only now: the first "poudriere jail -c" creates the dataset of BASEFS, and its mount
+	#* hides a directory made below it before
+	_dc=$(sed -n 's/^DISTFILES_CACHE=//p' /usr/local/etc/poudriere.conf | tail -1 | tr -d "\"'")
+	mkdir -p "${_dc:-/usr/local/poudriere/distfiles}" || die "can't create poudriere's DISTFILES_CACHE ${_dc:-/usr/local/poudriere/distfiles}"
 	say "Building the mail packages (poudriere bulk; log: poudriere's, summary in $LOG) ..."
 	_t=$(date +%s)
-	run poudriere bulk -j "$PJAIL" -p "$PTREE" -f "/usr/local/etc/poudriere.d/${PJAIL}-pkglist" || die "the build failed: see the poudriere logs in /usr/local/poudriere/data/logs/bulk/${PJAIL}-${PTREE}/latest"
+	_bl=/usr/local/poudriere/data/logs/bulk/${PJAIL}-${PTREE}/latest
+	run poudriere bulk -j "$PJAIL" -p "$PTREE" -f "/usr/local/etc/poudriere.d/${PJAIL}-pkglist" || { [ -d "$_bl" ] && die "the build failed: see $LOG and the poudriere logs in $_bl"; die "poudriere bulk failed before building: see the end of $LOG"; }
 	note "build time: $(( ($(date +%s) - _t) / 60 )) minutes"
 	mkdir -p "${PREPO_CONF%/*}"
 	cat > "$PREPO_CONF" <<EOF
@@ -495,6 +513,22 @@ EOF
 	rm -rf "$WORK"
 }
 
+#* what the ISPConfig installer did with pf (it writes /etc/pf.conf only when there was none)
+firewall_status() {
+	if head -1 /etc/pf.conf 2>/dev/null | grep -q 'written by the ISPConfig installer'; then
+		if [ "$(sysrc -n pf_enable 2>/dev/null)" = YES ] && pfctl -si 2>/dev/null | grep -q 'Status: Enabled'; then
+			echo "  Firewall: pf is on and lets in only SSH and the panel. Add a firewall record in"
+			echo "  System > Firewall to open the web, mail and DNS ports."
+		else
+			echo "  Firewall: /etc/pf.conf was written, but pf did not start: see /var/log/ispconfig/install.log."
+		fi
+	elif [ -f /etc/pf.conf ]; then
+		echo "  Firewall: your /etc/pf.conf was left unchanged. For System > Firewall, add the"
+		echo "  ISPConfig anchor lines to it (see /var/log/ispconfig/install.log, \"pf.conf is missing\")."
+	else
+		echo "  WARNING: no /etc/pf.conf was written and pf is off: see /var/log/ispconfig/install.log."
+	fi
+}
 cmd_install() {
 	check_system
 	check_fresh
@@ -521,8 +555,7 @@ ISPConfig is installed.
 
   Panel:  https://$HOST:8080/  user admin$( [ -n "$GENERATED" ] && echo ", passwords in /root/ispconfig-installer.passwords")
 
-  Firewall: if there was no /etc/pf.conf, pf now lets in only SSH and the panel.
-  Add a firewall record in System > Firewall to open the web, mail and DNS ports.
+$(firewall_status)
 
   Updates: System > Remote Actions > Do ISPConfig-Update (ISPConfig) and
   Do OS-Update (FreeBSD and packages). Both make a boot environment first.
@@ -618,6 +651,7 @@ cmd_rebuild() {
 	[ -f "$CONF" ] && . "$CONF"
 	[ "$BUILD" = y ] || { say "no locally built packages"; return 0; }
 	TMPD=$(mktemp -d) || exit 1
+	poudriere_conf_fix
 	run poudriere jail -u -j "$PJAIL" || note "poudriere jail -u failed"
 	run poudriere ports -u -p "$PTREE" || die "poudriere ports -u failed"
 	run poudriere bulk -j "$PJAIL" -p "$PTREE" -f "/usr/local/etc/poudriere.d/${PJAIL}-pkglist" || die "the rebuild failed"

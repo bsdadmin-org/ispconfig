@@ -1,6 +1,6 @@
 PORTNAME=	ispconfig-installer
 DISTVERSION=	3.3.3p2
-PORTREVISION=	1
+PORTREVISION=	2
 CATEGORIES=	sysutils www mail
 
 MAINTAINER=	admin@bsdadmin.org
