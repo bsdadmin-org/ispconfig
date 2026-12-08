@@ -7,3 +7,7 @@ local_addrs = [
 dns {
 	nameserver = ["127.0.0.1:53:10"];
 }
+
+# Longer than the slowest checks (the MX check takes up to 9 s, 14 s in all):
+# with the default 8 s, rspamd warns that it may stop checks early.
+task_timeout = 20s;
