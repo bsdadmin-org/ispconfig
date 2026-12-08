@@ -1,0 +1,9 @@
+ISPConfig is a hosting control panel: websites (nginx or Apache with PHP-FPM),
+mail (Postfix, Dovecot, Rspamd), DNS (BIND), databases, shell users in chroot
+environments, cron jobs, backups and the pf firewall, for one server or many.
+
+This package installs the ISPConfig release with its FreeBSD support and the
+ispconfig-installer script. The script asks for the PHP version, the web
+server and the database (MySQL or MariaDB, with their versions), installs the
+packages, builds packages in poudriere where a choice needs it, and runs the
+ISPConfig installer. ISPConfig is updated from its panel (Do ISPConfig-Update).

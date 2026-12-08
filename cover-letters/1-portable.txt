@@ -7,7 +7,8 @@ every replacement is POSIX or already present on every supported
 distribution, and the Linux paths are kept where they exist.
 
 - gid 0 instead of the group name "root" (FreeBSD's gid 0 is "wheel")
-- #!/usr/bin/env bash for the bash scripts
+- #!/usr/bin/env bash for the bash scripts, #!/usr/bin/env php for the
+  PHP scripts (ispconfig_patch, a remoting example)
 - lock pid checks with posix_kill() instead of /proc/<pid>
 - no GNU stat -c, sed -i, date --date or grep -P; chmod -- before the mode
 - fastcgi_params included relative to the nginx config directory
@@ -17,6 +18,8 @@ distribution, and the Linux paths are kept where they exist.
   /proc/sys/kernel/random/entropy_avail exists
 - postmap from the PATH; the update lock in /var/run where /run/lock is missing
 - pureftpd_sni_plugin: no PEM files (and no warnings) without /etc/ssl/private
+- the installer detects the server's IP addresses with ifconfig where
+  hostname has no --all-ip-addresses (GNU only); Linux unchanged
 
 Two template bug fixes found on the way (independent of FreeBSD):
 - nginx vhost: php_fpm_chroot was tested for 'y' in only some locations

@@ -1,0 +1,22 @@
+[
+{ type: install
+  message: <<EOM
+To install ISPConfig with the services it manages, run as root:
+
+  ispconfig-installer
+
+It asks for the PHP version, web server, database and services, installs
+them and configures ISPConfig. The host name must be fully qualified.
+
+Removing this package later leaves ISPConfig and its services untouched.
+EOM
+}
+{ type: upgrade
+  message: <<EOM
+A new ISPConfig release is in %%DATADIR%%. Apply it with Do ISPConfig-Update
+in the panel (System > Remote Actions), or as root:
+
+  ispconfig-installer update
+EOM
+}
+]

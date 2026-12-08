@@ -1,0 +1,664 @@
+#!/bin/sh
+#
+# ispconfig-installer: installs ISPConfig on FreeBSD together with the services it
+# manages (PHP, web server, database, mail, DNS), and updates it.
+#
+#   ispconfig-installer [install] [-y] [-f answers]   install (asks, or -y: defaults)
+#   ispconfig-installer update [-y] [--no-snapshot]   update the installed ISPConfig from this package
+#   ispconfig-installer panel-update [--action <id>]  Do ISPConfig-Update: snapshot, pkg upgrade, update
+#   ispconfig-installer rebuild                       rebuild the locally built packages (poudriere)
+#   ispconfig-installer snapshot <label>              boot environment + snapshot of the chroot template
+#   ispconfig-installer versions                      PHP and database versions pkg offers now
+#
+# The package holds this script and the ISPConfig tree; it depends on nothing. All
+# other software is installed by "install". Removing the package leaves ISPConfig
+# and its services untouched.
+
+VERSION='%%VERSION%%'
+TREE='%%DATADIR%%/ispconfig'
+CONF='%%PREFIX%%/etc/ispconfig-installer.conf'
+LOG=/var/log/ispconfig-installer.log
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+umask 022
+
+#* poudriere names of the local builds
+PJAIL=ispconfig
+PTREE=ispconfig
+PREPO=/usr/local/poudriere/data/packages/${PJAIL}-${PTREE}
+PREPO_CONF=/usr/local/etc/pkg/repos/ispconfig-local.conf
+#* boot environments made before updates; the newest KEEP_BE stay
+BE_PREFIX=ispconfig-
+KEEP_BE=5
+
+# ---------------------------------------------------------------- helpers
+
+say() { printf '%s\n' "$*"; printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+note() { printf '  %s\n' "$*"; printf '%s   %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+die() { printf 'ispconfig-installer: %s\n' "$*" >&2; printf '%s ERROR %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; report error "$*"; exit 1; }
+
+#* run <command...>: output to the log, shown on the terminal unless QUIET. Not through a
+#* pipe: daemons that the command starts keep its output open, a reader would never end.
+run() {
+	printf '%s + %s\n' "$(date '+%F %T')" "$*" >> "$LOG"
+	if [ -n "$QUIET" ]; then "$@" >> "$LOG" 2>&1; return; fi
+	"$@" >> "$LOG" 2>&1 &
+	_pid=$!
+	tail -n 0 -f "$LOG" &
+	_tail=$!
+	wait $_pid
+	_rc=$?
+	sleep 1; kill $_tail 2>/dev/null; wait $_tail 2>/dev/null
+	return $_rc
+}
+
+#* ask <variable> <question> <default>: sets the variable unless it is set (answer file); -y takes the default
+ask() {
+	eval "_cur=\${$1}"
+	[ -n "$_cur" ] && return
+	if [ -n "$YES" ]; then eval "$1=\$3"; return; fi
+	printf '%s [%s]: ' "$2" "$3"
+	read -r _a </dev/tty || _a=''
+	[ -z "$_a" ] && _a=$3
+	eval "$1=\$_a"
+}
+
+#* yesno <variable> <question> <default y|n>
+yesno() {
+	while :; do
+		ask "$1" "$2 (y/n)" "$3"
+		eval "_v=\${$1}"
+		case "$_v" in [yY]|[yY][eE][sS]) eval "$1=y"; return ;; [nN]|[nN][oO]) eval "$1=n"; return ;; esac
+		[ -n "$YES" ] && die "$1 must be y or n, not '$_v'"
+		eval "$1=''"
+	done
+}
+
+#* password <variable> <question>: hidden input twice; -y: random, written to the password file
+password() {
+	eval "_cur=\${$1}"
+	[ -n "$_cur" ] && return
+	if [ -n "$YES" ]; then
+		_p=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-20)
+		eval "$1=\$_p"; GENERATED="$GENERATED
+$2: $_p"; return
+	fi
+	while :; do
+		stty -echo </dev/tty; printf '%s: ' "$2"; read -r _p1 </dev/tty; printf '\n'
+		printf '%s (again): ' "$2"; read -r _p2 </dev/tty; printf '\n'; stty echo </dev/tty
+		[ -z "$_p1" ] && { echo "  empty, try again"; continue; }
+		case "$_p1" in " "*|*" ") echo "  no spaces at the start or end, try again"; continue ;; esac
+		[ "$_p1" = "$_p2" ] && break
+		echo "  they don't match, try again"
+	done
+	eval "$1=\$_p1"
+}
+
+#* choose <variable> <question> <default> <option>...: numbered list, the answer is the option
+choose() {
+	_var=$1 _q=$2 _def=$3; shift 3
+	eval "_cur=\${$_var}"
+	if [ -n "$_cur" ]; then
+		for _o in "$@"; do [ "$_o" = "$_cur" ] && return; done
+		die "$_var=$_cur is not one of: $*"
+	fi
+	if [ -n "$YES" ]; then eval "$_var=\$_def"; return; fi
+	echo "$_q"
+	_i=0 _di=1
+	for _o in "$@"; do
+		_i=$((_i + 1)); [ "$_o" = "$_def" ] && _di=$_i
+		printf '  %d) %s\n' "$_i" "$(label "$_o")"
+	done
+	while :; do
+		printf 'Choice [%d]: ' "$_di"; read -r _a </dev/tty || _a=''
+		[ -z "$_a" ] && _a=$_di
+		_i=0
+		for _o in "$@"; do _i=$((_i + 1)); [ "$_i" = "$_a" ] && { eval "$_var=\$_o"; return; }; done
+		echo "  enter a number from 1 to $#"
+	done
+}
+
+#* label <package>: how a choice is shown
+label() {
+	case "$1" in
+	nginx) echo "nginx" ;;
+	apache24) echo "Apache 2.4" ;;
+	php[0-9]*) echo "PHP $(pkg_version "$1" | cut -d. -f1,2)$(stable_note "$1")" ;;
+	mysql*-server) echo "MySQL $(pkg_version "$1" | cut -d. -f1,2)$(build_note "$1")" ;;
+	mariadb*-server) echo "MariaDB $(pkg_version "$1" | cut -d. -f1,2)$(build_note "$1")" ;;
+	*) echo "$1" ;;
+	esac
+}
+stable_note() { [ "$1" = "$PHP_DEFAULT" ] && echo " (newest stable)"; }
+build_note() {
+	if [ "$(db_client "$1")" = "$BIN_CLIENT" ]; then
+		[ "$1" = "$DB_DEFAULT" ] && echo " (binary mail packages, no build)"
+	else echo " (mail packages need a local build, about $BUILD_MINUTES minutes)"; fi
+}
+
+#* the remote packages "name version", stable versions only (no a/b/rc/r pre-releases), oldest first
+remote() {
+	pkg search -q -x "^($1)-[0-9]" 2>/dev/null | sed -E 's/^(.*)-([^-]+)$/\1 \2/' |
+		grep -Ev ' [0-9.]+\.?(a|b|r|rc|alpha|beta|pre|dev)[0-9]' | sort -u | sort -k2,2V
+}
+pkg_version() { remote "$1" | awk -v n="$1" '$1 == n { v = $2 } END { print v }'; }
+
+#* the client package of a database server package
+db_client() { echo "$1" | sed 's/-server$/-client/'; }
+
+#* the DEFAULT_VERSIONS value of a database package: mysql84-server -> 8.4, mariadb114-server -> 11.4m
+db_default_version() {
+	_v=$(pkg_version "$1" | cut -d. -f1,2)
+	case "$1" in mariadb*) echo "${_v}m" ;; *) echo "$_v" ;; esac
+}
+
+#* the official package repository (FreeBSD-ports on 15 with pkgbase, else FreeBSD)
+official_repo() {
+	for _r in FreeBSD-ports FreeBSD; do
+		pkg rquery -r "$_r" '%n' pkg >/dev/null 2>&1 && { echo "$_r"; return; }
+	done
+	echo FreeBSD
+}
+
+#* the client the binary mail packages of the official repository link
+binary_client() {
+	pkg rquery -r "$(official_repo)" '%dn' postfix-mysql 2>/dev/null | grep -E '^(mysql|mariadb)[0-9]+-client$' | head -1
+}
+
+#* quarterly or latest, from the URL of the official repository
+pkg_branch() {
+	if pkg -vv 2>/dev/null | grep -A3 "^  $(official_repo):" | grep -q 'url.*/latest"'; then echo latest; else echo quarterly; fi
+}
+
+confwrite() {	# saves the choices (no passwords)
+	cat > "$CONF" <<EOF
+# written by ispconfig-installer $VERSION on $(date '+%F %T'); used by "update" and "rebuild"
+PHP=$PHP
+DB=$DB
+WEB=$WEB
+MAIL=$MAIL
+DNS=$DNS
+FETCHMAIL=$FETCHMAIL
+AWSTATS=$AWSTATS
+SASL=$SASL
+BUILD=$BUILD
+EOF
+}
+
+#* the result of Do ISPConfig-Update into its remote action (System > Remote Actions):
+#* report <ok|error> <summary>; the ISPConfig database of this server (or its master)
+report() {
+	[ -n "$ACTION" ] || return 0
+	[ -n "$REPORTED" ] && return 0
+	REPORTED=1
+	action_write "$1" "$2 (log: $LOG)"
+}
+action_write() {
+	ACTION_STATE=$1 ACTION_RESPONSE=$2 ACTION_ID=$ACTION php -d open_basedir= -r '
+		error_reporting(0);
+		require "/usr/local/ispconfig/server/lib/config.inc.php";
+		$m = ($conf["dbmaster_host"] != "") ? "dbmaster_" : "db_";
+		$db = mysqli_connect($conf[$m."host"], $conf[$m."user"], $conf[$m."password"], $conf[$m."database"], (int)$conf[$m."port"]);
+		if(!$db) exit(1);
+		$st = mysqli_prepare($db, "UPDATE sys_remoteaction SET action_state = ?, response = ? WHERE action_id = ? AND action_type = '"'"'ispc_update'"'"'");
+		$state = getenv("ACTION_STATE"); $resp = getenv("ACTION_RESPONSE"); $id = (int)getenv("ACTION_ID");
+		mysqli_stmt_bind_param($st, "ssi", $state, $resp, $id);
+		exit(mysqli_stmt_execute($st) ? 0 : 1);' || printf '%s could not write the result into remote action %s\n' "$(date '+%F %T')" "$ACTION" >> "$LOG"
+}
+
+# ---------------------------------------------------------------- checks
+
+check_system() {
+	[ "$(id -u)" = 0 ] || die "run it as root"
+	[ "$(uname -s)" = FreeBSD ] || die "this is for FreeBSD"
+	_rel=$(freebsd-version -u)
+	case "$_rel" in 15.*) ;; *) die "FreeBSD 15 is required, this is $_rel" ;; esac
+	[ "$(uname -m)" = amd64 ] || die "amd64 is required"
+	[ "$(mount -p | awk '$2 == "/" { print $3 }')" = zfs ] || die "the root file system must be ZFS (website quotas use ZFS user quotas)"
+	[ -d "$TREE/install" ] || die "the ISPConfig tree $TREE is missing: reinstall the package"
+}
+
+check_fresh() {
+	[ -d /usr/local/ispconfig ] && die "ISPConfig is installed already; use: ispconfig-installer update"
+	HOST=$(hostname -f 2>/dev/null || hostname)
+	case "$HOST" in *.*) ;; *) die "the host name must be fully qualified (e.g. server.example.com): sysrc hostname=<name> && hostname <name>, and add it to /etc/hosts" ;; esac
+	if sockstat -46l -p 80,443 2>/dev/null | awk 'NR > 1' | grep -q .; then
+		note "warning: something listens on port 80 or 443 already:"
+		sockstat -46l -p 80,443 | awk 'NR > 1 { print "    " $2 " " $6 }'
+	fi
+}
+
+# ---------------------------------------------------------------- choices
+
+choices() {
+	say "Reading the package catalog (pkg update) ..."
+	QUIET=1 run pkg update -q || die "pkg update failed"
+
+	BIN_CLIENT=$(binary_client)
+	[ -n "$BIN_CLIENT" ] || die "can't tell which database client the binary postfix-mysql package uses"
+	BUILD_MINUTES=30
+
+	PHPS=$(remote 'php[0-9]+' | awk '{ print $1 }')
+	[ -n "$PHPS" ] || die "pkg offers no PHP"
+	PHP_DEFAULT=$(echo "$PHPS" | tail -1)
+	DBS=$(remote '(mysql|mariadb)[0-9]+-server' | awk '{ print $1 }')
+	DB_DEFAULT=$(echo "$BIN_CLIENT" | sed 's/-client$/-server/')
+	echo "$DBS" | grep -qx "$DB_DEFAULT" || DB_DEFAULT=$(echo "$DBS" | grep '^mysql' | tail -1)
+
+	echo
+	# shellcheck disable=SC2086
+	choose PHP "PHP version:" "$PHP_DEFAULT" $PHPS
+	echo
+	choose WEB "Web server:" nginx nginx apache24
+	echo
+	# shellcheck disable=SC2086
+	choose DB "Database server:" "$DB_DEFAULT" $DBS
+	echo
+	yesno MAIL "Mail server (Postfix, Dovecot, Rspamd, ClamAV)?" y
+	if [ "$MAIL" = y ]; then
+		yesno FETCHMAIL "  Fetchmail (getmail6: fetch mail from external accounts)?" y
+		yesno SASL "  Relay host with a login (Postfix with SASL: local build)?" n
+	else FETCHMAIL=n SASL=n; fi
+	yesno DNS "DNS server (BIND, authoritative)?" y
+	yesno AWSTATS "Website statistics (AWStats)?" y
+
+	BUILD=n
+	if [ "$MAIL" = y ] && { [ "$(db_client "$DB")" != "$BIN_CLIENT" ] || [ "$SASL" = y ]; }; then BUILD=y; fi
+}
+
+#* the packages of the choices; MAILPKGS come from the local repository when BUILD=y
+packages() {
+	PKGS="bash sudo git curl wget rsync acme.sh perl5 p5-TimeDate zip pigz 7-zip"
+	for _e in "" -extensions -mysqli -pdo_mysql -curl -gd -mbstring -intl -zip -soap -bcmath -gettext -fileinfo -sockets -zlib -ftp -pcntl; do
+		PKGS="$PKGS $PHP$_e"
+	done
+	case "$WEB" in nginx) PKGS="$PKGS nginx fcgiwrap" ;; *) PKGS="$PKGS apache24" ;; esac
+	PKGS="$PKGS $DB"
+	MAILPKGS=''
+	if [ "$MAIL" = y ]; then
+		MAILPKGS="postfix-mysql dovecot24-mysql dovecot24-pigeonhole-mysql"
+		PKGS="$PKGS rspamd redis clamav"
+		[ "$FETCHMAIL" = y ] && PKGS="$PKGS $(remote 'py[0-9]+-getmail6' | awk '{ print $1 }' | tail -1)"
+	fi
+	[ "$DNS" = y ] && PKGS="$PKGS $(remote 'bind9[0-9]+' | awk '{ print $1 }' | tail -1)"
+	[ "$AWSTATS" = y ] && PKGS="$PKGS awstats"
+	#* only what the repository has (an extension can be missing for a PHP version)
+	_ok=''
+	for _p in $PKGS; do
+		if [ -n "$(pkg rquery '%n' "$_p" 2>/dev/null)" ]; then _ok="$_ok $_p"
+		else note "not in the repository, skipped: $_p"; fi
+	done
+	PKGS=$_ok
+}
+
+summary() {
+	echo
+	echo "ISPConfig $VERSION will be installed on $HOST with:"
+	echo "  $(label "$PHP"), $(label "$WEB"), $(label "$DB" | sed 's/ (.*//')"
+	[ "$MAIL" = y ] && echo "  mail: Postfix, Dovecot, Rspamd, ClamAV$( [ "$FETCHMAIL" = y ] && echo ', getmail6')$( [ "$SASL" = y ] && echo ', relay SASL')"
+	[ "$DNS" = y ] && echo "  DNS: BIND (authoritative), local_unbound as the server's resolver"
+	[ "$AWSTATS" = y ] && echo "  statistics: AWStats"
+	echo "  ZFS datasets for /var/www, /var/vmail and /var/backup (unless they exist)"
+	echo "  pf: a default /etc/pf.conf (SSH and the panel only) when there is none"
+	if [ "$BUILD" = y ]; then
+		echo
+		echo "  The mail packages are built locally in poudriere, because $( [ "$(db_client "$DB")" != "$BIN_CLIENT" ] && echo "the binary ones link $BIN_CLIENT" || echo "the binary Postfix has no SASL client")."
+		echo "  This installs poudriere, downloads FreeBSD $(freebsd-version -u | sed 's/-p[0-9]*$//') and the ports tree"
+		echo "  (about 1 GB), and compiles Postfix, Dovecot and Pigeonhole: about $BUILD_MINUTES minutes more,"
+		echo "  depending on the machine. Do OS-Update rebuilds them later the same way."
+	fi
+	echo
+	if [ -z "$YES" ]; then
+		_go=''; yesno _go "Continue?" y
+		[ "$_go" = y ] || die "stopped, nothing was changed"
+	fi
+}
+
+# ---------------------------------------------------------------- poudriere
+
+poudriere_setup() {
+	say "Setting up poudriere for the local mail packages ..."
+	run pkg install -y poudriere git || die "pkg install poudriere failed"
+	_pool=$(mount -p | awk '$2 == "/" { split($1, a, "/"); print a[1] }')
+	_branch=$(pkg_branch)
+	_pc=/usr/local/etc/poudriere.conf
+	#* the package installs the sample as poudriere.conf: unchanged, it is replaced
+	if [ ! -f $_pc ] || cmp -s $_pc $_pc.sample; then
+		[ -f $_pc ] && cp $_pc $_pc.orig
+		cat > $_pc <<EOF
+# written by ispconfig-installer
+ZPOOL=$_pool
+BASEFS=/usr/local/poudriere
+FREEBSD_HOST=https://download.FreeBSD.org
+RESOLV_CONF=/etc/resolv.conf
+DISTFILES_CACHE=/usr/local/poudriere/distfiles
+USE_TMPFS=wrkdir
+TMPFS_LIMIT=4
+ALLOW_MAKE_JOBS=yes
+CHECK_CHANGED_OPTIONS=verbose
+CHECK_CHANGED_DEPS=yes
+#* dependencies that need no other options come from the official packages
+PACKAGE_FETCH_BRANCH=$_branch
+PACKAGE_FETCH_URL=pkg+https://pkg.FreeBSD.org/\${ABI}
+EOF
+	else
+		grep -Eq '^(ZPOOL|NO_ZFS)=' $_pc || die "your $_pc sets neither ZPOOL nor NO_ZFS: set one of them, then run ispconfig-installer again"
+		grep -q '^PACKAGE_FETCH_BRANCH=' $_pc || note "your poudriere.conf has no PACKAGE_FETCH_BRANCH: every dependency is compiled (much longer)"
+	fi
+	mkdir -p /usr/local/poudriere/distfiles
+	_rel=$(freebsd-version -u | sed 's/-p[0-9]*$//')
+	if ! poudriere jail -l -q -n 2>/dev/null | grep -qx "$PJAIL"; then
+		run poudriere jail -c -j "$PJAIL" -v "$_rel" || die "poudriere jail -c failed"
+	fi
+	if ! poudriere ports -l -q 2>/dev/null | awk '{ print $1 }' | grep -qx "$PTREE"; then
+		if [ "$_branch" = latest ]; then _pb=main; else _pb="$(date +%Y)Q$(( ($(date +%m | sed 's/^0//') - 1) / 3 + 1 ))"; fi
+		run poudriere ports -c -p "$PTREE" -m git+https -B "$_pb" || die "poudriere ports -c failed"
+	fi
+}
+
+poudriere_build() {
+	_phpv=$(pkg_version "$PHP" | cut -d. -f1,2)
+	cat > "/usr/local/etc/poudriere.d/${PJAIL}-make.conf" <<EOF
+# written by ispconfig-installer: the database and PHP of this server
+DEFAULT_VERSIONS+=mysql=$(db_default_version "$DB") php=$_phpv
+EOF
+	[ "$SASL" = y ] && echo 'mail_postfix_SET+=SASL' >> "/usr/local/etc/poudriere.d/${PJAIL}-make.conf"
+	printf '%s\n' mail/postfix@mysql mail/dovecot24@mysql mail/dovecot24-pigeonhole@mysql > "/usr/local/etc/poudriere.d/${PJAIL}-pkglist"
+	say "Building the mail packages (poudriere bulk; log: poudriere's, summary in $LOG) ..."
+	_t=$(date +%s)
+	run poudriere bulk -j "$PJAIL" -p "$PTREE" -f "/usr/local/etc/poudriere.d/${PJAIL}-pkglist" || die "the build failed: see the poudriere logs in /usr/local/poudriere/data/logs/bulk/${PJAIL}-${PTREE}/latest"
+	note "build time: $(( ($(date +%s) - _t) / 60 )) minutes"
+	mkdir -p "${PREPO_CONF%/*}"
+	cat > "$PREPO_CONF" <<EOF
+# written by ispconfig-installer: the locally built mail packages (database client, options)
+ispconfig-local: {
+	url: "file://$PREPO",
+	priority: 10,
+	enabled: yes
+}
+EOF
+	QUIET=1 run pkg update -q -r ispconfig-local || die "the local repository $PREPO doesn't work (pkg update -r ispconfig-local)"
+}
+
+# ---------------------------------------------------------------- install steps
+
+install_packages() {
+	say "Installing packages ..."
+	# shellcheck disable=SC2086
+	run pkg install -y $PKGS || die "pkg install failed"
+	if [ -n "$MAILPKGS" ]; then
+		if [ "$BUILD" = y ]; then
+			# shellcheck disable=SC2086
+			run pkg install -y -r ispconfig-local $MAILPKGS || die "pkg install of the mail packages failed"
+		else
+			# shellcheck disable=SC2086
+			run pkg install -y $MAILPKGS || die "pkg install of the mail packages failed"
+		fi
+	fi
+	[ -f /usr/local/etc/php.ini ] || cp /usr/local/etc/php.ini-production /usr/local/etc/php.ini
+}
+
+datasets() {
+	_root=$(mount -p | awk '$2 == "/" { print $1 }')
+	_pool=${_root%%/*}
+	for _d in "www setuid=off" "vmail setuid=off exec=off" "backup setuid=off exec=off"; do
+		set -- $_d; _m=/var/$1; shift
+		if mount -p | awk -v m="$_m" '$2 == m { f = 1 } END { exit !f }'; then
+			note "$_m: a file system of its own already"
+			continue
+		fi
+		if [ -d "$_m" ] && [ -n "$(ls -A "$_m" 2>/dev/null)" ]; then
+			note "$_m exists and isn't empty: left as it is (website quotas need /var/www on a ZFS dataset)"
+			continue
+		fi
+		_o=''; for _p in "$@"; do _o="$_o -o $_p"; done
+		_ds="$_pool/var/${_m#/var/}"
+		zfs list -H -o name "$_pool/var" >/dev/null 2>&1 || _ds="$_pool${_m}"
+		# shellcheck disable=SC2086
+		run zfs create -p $_o -o mountpoint="$_m" "$_ds" || die "zfs create $_ds failed"
+	done
+}
+
+database() {
+	say "Starting the database server ..."
+	QUIET=1 run service mysql-server onestart
+	_i=0
+	#* ping answers once the server is up, also when root needs a password
+	until mysqladmin ping >/dev/null 2>&1; do
+		_i=$((_i + 1)); [ $_i -gt 60 ] && break; sleep 1
+	done
+	if mysql -u root -e 'SELECT 1' >/dev/null 2>&1; then
+		#* fresh server (MySQL: empty root password; MariaDB: unix_socket)
+		password DB_ROOT_PW "Database root password (new)"
+		if mysql -V | grep -q MariaDB; then
+			_sql="ALTER USER root@localhost IDENTIFIED VIA mysql_native_password USING PASSWORD('$(sqlq "$DB_ROOT_PW")') OR unix_socket;"
+		else
+			_sql="ALTER USER root@localhost IDENTIFIED BY '$(sqlq "$DB_ROOT_PW")';"
+		fi
+		printf '%s\n' "$_sql" | mysql -u root || die "setting the database root password failed"
+		note "database root password set"
+	else
+		password DB_ROOT_PW "Database root password (existing)"
+		MYSQL_PWD=$DB_ROOT_PW mysql -u root -e 'SELECT 1' >/dev/null 2>&1 || die "the database root password is wrong"
+	fi
+}
+sqlq() { printf '%s' "$1" | sed "s/\\\\/\\\\\\\\/g; s/'/''/g"; }
+iniq() { printf '%s' "$1" | tr -d '\n'; }
+
+#* the tree in a work directory: the installer writes into its own directory
+worktree() {
+	WORK=$(mktemp -d /var/tmp/ispconfig-installer.XXXXXX) || die "mktemp failed"
+	cp -Rp "$TREE" "$WORK/ispconfig" || die "copying the ISPConfig tree failed"
+}
+
+run_installer() {
+	worktree
+	_ini=$WORK/install.ini
+	(umask 077; cat > "$_ini" <<EOF
+[install]
+language=en
+install_mode=standard
+hostname=$HOST
+mysql_hostname=localhost
+mysql_port=3306
+mysql_root_user=root
+mysql_root_password=$(iniq "$DB_ROOT_PW")
+mysql_database=dbispconfig
+mysql_charset=utf8mb4
+http_server=$( [ "$WEB" = nginx ] && echo nginx || echo apache)
+ispconfig_port=8080
+ispconfig_use_ssl=y
+ispconfig_admin_password=$(iniq "$ADMIN_PW")
+create_ssl_server_certs=y
+ignore_hostname_dns=n
+ispconfig_postfix_ssl_symlink=y
+ispconfig_pureftpd_ssl_symlink=n
+[ssl_cert]
+ssl_cert_country=XX
+ssl_cert_state=-
+ssl_cert_locality=-
+ssl_cert_organisation=$HOST
+ssl_cert_organisation_unit=ISPConfig
+ssl_cert_common_name=$HOST
+ssl_cert_email=hostmaster@$HOST
+[expert]
+[update]
+EOF
+	)
+	say "Running the ISPConfig installer (log: $LOG) ..."
+	cd "$WORK/ispconfig/install" || die "no install directory"
+	run php -q install.php --autoinstall="$_ini" </dev/null
+	_rc=$?
+	cd /
+	rm -f "$_ini"
+	[ $_rc = 0 ] || die "the ISPConfig installer failed (exit $_rc), see $LOG; the work directory $WORK is kept"
+	rm -rf "$WORK"
+}
+
+cmd_install() {
+	check_system
+	check_fresh
+	TMPD=$(mktemp -d) || exit 1
+	echo "ispconfig-installer $VERSION: ISPConfig with PHP, web server, database, mail and DNS on FreeBSD."
+	echo "Enter accepts the suggestion in brackets."
+	choices
+	packages
+	summary
+	password ADMIN_PW "Panel password of the user admin"
+	[ "$BUILD" = y ] && { poudriere_setup; poudriere_build; }
+	install_packages
+	datasets
+	database
+	run_installer
+	confwrite
+	if [ -n "$GENERATED" ]; then
+		(umask 077; printf 'Generated by ispconfig-installer on %s:%s\n' "$(date '+%F %T')" "$GENERATED" > /root/ispconfig-installer.passwords)
+	fi
+	rm -rf "$TMPD"
+	cat <<EOF
+
+ISPConfig is installed.
+
+  Panel:  https://$HOST:8080/  user admin$( [ -n "$GENERATED" ] && echo ", passwords in /root/ispconfig-installer.passwords")
+
+  Firewall: if there was no /etc/pf.conf, pf now lets in only SSH and the panel.
+  Add a firewall record in System > Firewall to open the web, mail and DNS ports.
+
+  Updates: System > Remote Actions > Do ISPConfig-Update (ISPConfig) and
+  Do OS-Update (FreeBSD and packages). Both make a boot environment first.
+EOF
+}
+
+# ---------------------------------------------------------------- update
+
+#* snapshot <label>: a boot environment (the root: /usr/local, /etc, /var/db with the
+#* databases) and a recursive snapshot of the chroot template, which is outside it
+cmd_snapshot() {
+	_name="${BE_PREFIX}${1:-update}_$(date +%Y%m%d-%H%M%S)"
+	command -v bectl >/dev/null || die "bectl is missing"
+	run bectl create "$_name" || die "bectl create $_name failed"
+	note "boot environment $_name (roll back: bectl activate $_name && shutdown -r now)"
+	SNAPNOTE="boot environment $_name"
+	_t=$(zfs list -H -o name /var/db/ispconfig/jailbase 2>/dev/null)
+	if [ -n "$_t" ] && [ "$(zfs get -H -o value mountpoint "$_t")" = /var/db/ispconfig/jailbase ]; then
+		run zfs snapshot -r "$_t@$_name" && note "snapshot $_t@$_name of the chroot template"
+	fi
+	#* the newest KEEP_BE of ours stay
+	bectl list -H -c creation 2>/dev/null | awk -v p="$BE_PREFIX" 'index($1, p) == 1 && $2 !~ /[NR]/ { print $1 }' > "$TMPD/bes"
+	_n=$(( $(wc -l < "$TMPD/bes") - KEEP_BE ))
+	[ $_n -gt 0 ] && head -n $_n "$TMPD/bes" | while read -r _old; do
+		QUIET=1 run bectl destroy -o "$_old" && note "removed the old boot environment $_old"
+		[ -n "$_t" ] && zfs list -H -o name "$_t@$_old" >/dev/null 2>&1 && QUIET=1 run zfs destroy -r "$_t@$_old"
+	done
+}
+
+cmd_update() {
+	check_system
+	[ -d /usr/local/ispconfig ] || die "ISPConfig isn't installed; use: ispconfig-installer install"
+	TMPD=$(mktemp -d) || exit 1
+	[ -z "$NOSNAP" ] && cmd_snapshot update
+	worktree
+	_ini=$WORK/update.ini
+	cat > "$_ini" <<EOF
+[install]
+language=en
+[update]
+do_backup=yes
+mysql_root_password=default
+reconfigure_permissions_in_master_database=no
+reconfigure_services=yes
+ispconfig_port=default
+create_new_ispconfig_ssl_cert=no
+reconfigure_crontab=yes
+create_ssl_server_certs=n
+ignore_hostname_dns=n
+ispconfig_postfix_ssl_symlink=y
+ispconfig_pureftpd_ssl_symlink=n
+svc_detect_change_mail_server=yes
+svc_detect_change_web_server=yes
+svc_detect_change_dns_server=yes
+svc_detect_change_xmpp_server=yes
+svc_detect_change_firewall_server=yes
+svc_detect_change_vserver_server=yes
+svc_detect_change_db_server=yes
+[expert]
+EOF
+	say "Updating ISPConfig to $VERSION (update.php; log: $LOG) ..."
+	cd "$WORK/ispconfig/install" || die "no install directory"
+	run php -q update.php --autoinstall="$_ini" </dev/null
+	_rc=$?
+	cd /
+	[ $_rc = 0 ] || die "update.php failed (exit $_rc), see $LOG; the work directory $WORK is kept"
+	rm -rf "$WORK" "$TMPD"
+	say "ISPConfig updated to $VERSION."
+	report ok "ISPConfig $VERSION; ${SNAPNOTE:-no boot environment}"
+}
+
+#* Do ISPConfig-Update (from the server plugin): snapshot, newer package, update with the new script
+cmd_panel_update() {
+	#* the server marks the action ok once this has started (a plugin can't leave it
+	#* pending): after that, it is set back to pending ("running") until the result
+	[ -n "$ACTION" ] && { sleep 5; action_write pending "running (log: $LOG)"; }
+	check_system
+	TMPD=$(mktemp -d) || exit 1
+	cmd_snapshot update
+	QUIET=1 run pkg update -q
+	_before=$(pkg query '%v' ispconfig-installer)
+	run pkg upgrade -y ispconfig-installer || die "pkg upgrade ispconfig-installer failed"
+	_after=$(pkg query '%v' ispconfig-installer)
+	[ "$_before" = "$_after" ] && note "ispconfig-installer $_after is the newest package"
+	rm -rf "$TMPD"
+	#* the upgraded script and tree (pkg replaces files by rename: this shell keeps reading the old one)
+	exec /usr/local/sbin/ispconfig-installer update -y --no-snapshot ${ACTION:+--action "$ACTION"} ${SNAPNOTE:+--snapnote "$SNAPNOTE"}
+}
+
+#* rebuild of the local packages (Do OS-Update, before pkg upgrade): ports tree update and bulk
+cmd_rebuild() {
+	check_system
+	[ -f "$CONF" ] && . "$CONF"
+	[ "$BUILD" = y ] || { say "no locally built packages"; return 0; }
+	TMPD=$(mktemp -d) || exit 1
+	run poudriere jail -u -j "$PJAIL" || note "poudriere jail -u failed"
+	run poudriere ports -u -p "$PTREE" || die "poudriere ports -u failed"
+	run poudriere bulk -j "$PJAIL" -p "$PTREE" -f "/usr/local/etc/poudriere.d/${PJAIL}-pkglist" || die "the rebuild failed"
+	QUIET=1 run pkg update -q -r ispconfig-local || die "pkg update -r ispconfig-local failed"
+	rm -rf "$TMPD"
+}
+
+cmd_versions() {
+	pkg update -q >/dev/null 2>&1
+	BIN_CLIENT=$(binary_client)
+	echo "PHP:";      remote 'php[0-9]+' | awk '{ print "  " $1 " " $2 }'
+	echo "Database:"; remote '(mysql|mariadb)[0-9]+-server' | awk '{ print "  " $1 " " $2 }'
+	echo "The binary mail packages link $BIN_CLIENT; other databases need a local build."
+}
+
+usage() { sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+# ---------------------------------------------------------------- main
+
+#* the choices come from the questions or an answer file (-f), never from the environment (MAIL is the mail spool)
+PHP='' WEB='' DB='' MAIL='' DNS='' FETCHMAIL='' AWSTATS='' SASL='' BUILD='' DB_ROOT_PW='' ADMIN_PW='' YES='' NOSNAP='' QUIET='' GENERATED='' LABEL='' ACTION='' REPORTED='' SNAPNOTE=''
+CMD=install
+case "$1" in install|update|panel-update|rebuild|snapshot|versions) CMD=$1; shift ;; -h|--help|help) usage ;; esac
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-y|--yes) YES=1 ;;
+	-f) [ -r "$2" ] || die "can't read the answer file $2"; . "$2"; shift ;;
+	--no-snapshot) NOSNAP=1 ;;
+	--action) case "$2" in ''|*[!0-9]*) die "--action needs a number" ;; esac; ACTION=$2; shift ;;
+	--snapnote) SNAPNOTE=$2; shift ;;
+	-*) usage 1 ;;
+	*) [ "$CMD" = snapshot ] && LABEL=$1 || usage 1 ;;
+	esac
+	shift
+done
+touch "$LOG" && chmod 600 "$LOG"
+case "$CMD" in
+install) cmd_install ;;
+update) cmd_update ;;
+panel-update) cmd_panel_update ;;
+rebuild) cmd_rebuild ;;
+snapshot) check_system; TMPD=$(mktemp -d); cmd_snapshot "$LABEL"; rm -rf "$TMPD" ;;
+versions) cmd_versions ;;
+esac

@@ -6,10 +6,10 @@ the FreeBSD uninstaller, and docs/INSTALL-FreeBSD.md. The only other change
 is the FreeBSD dispatch at the top of uninstall.php.
 
 Supported: FreeBSD 15 on ZFS, nginx (default) or Apache 2.4 with php-fpm,
-PHP 8.5, MySQL 8.4 (default, the binary mail packages) or MariaDB 11.4,
-Postfix/Dovecot 2.4/Rspamd/Redis/ClamAV, optional pure-ftpd with TLS (SFTP
-otherwise),
-BIND 9.20 with DNSSEC (authoritative only; local_unbound resolves for the
+one PHP version per server (any the package repository has), MySQL or
+MariaDB of any version (MySQL 8.4 matches the binary mail packages; others
+need them built in poudriere), Postfix/Dovecot 2.4/Rspamd/Redis/ClamAV,
+SFTP for uploads (no FTP), BIND 9.20 with DNSSEC (authoritative only; local_unbound resolves for the
 server), ZFS user quotas, SFTP-only and jailed shell users (chroot, like
 jailkit), chrooted cron jobs, the pf firewall, AWStats, acme.sh.
 Not supported: Mailman, Courier, Amavisd, MyDNS, Squid, XMPP, jailkit,
@@ -51,12 +51,19 @@ through a hook in install.php (add_panel_starter(), FreeBSD only).
   with pw (upstream runs useradd), so run-getmail.sh and its crontab are set up
 - AWStats paths
 
+The guide starts with the FreeBSD package sysutils/ispconfig-installer
+(maintained outside ISPConfig): it carries this release and a script that
+asks for PHP, web server and database, installs the packages (building the
+mail packages in poudriere when the database needs it) and runs the
+installer; Do ISPConfig-Update updates through it.
+
 Tested on FreeBSD 15.1: installer (nginx and Apache), update.php twice, a
 reboot, and an acceptance suite: website lifecycle with SSL, FTP, SFTP,
 jailed shell users, cron, backup/restore, rename and delete; mail delivery, relay, TLS
 ports, spam, ClamAV, DKIM, quotas; DNS with transfers, NOTIFY, a secondary
-and DNSSEC; databases; the pf firewall; the uninstaller. With MySQL 8.4 and
-with MariaDB 11.4. Also on a public FreeBSD 15.1 server with a pkgbase base
+and DNSSEC; databases; the pf firewall; Do OS-Update and Do
+ISPConfig-Update; the uninstaller. With MySQL 8.4 and with MariaDB 11.4, and
+through the package from a bare FreeBSD 15.1 with MariaDB 12.3. Also on a public FreeBSD 15.1 server with a pkgbase base
 system, including the Let's Encrypt certificate of the server.
 
 Needs merge requests 1 and 2.

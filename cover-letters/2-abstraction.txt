@@ -28,6 +28,9 @@ System methods and the plugins that use them:
 - the Do OS-Update page, on FreeBSD only (operating system from the
   monitor): a FreeBSD description instead of "apt -y upgrade" and each
   server's last OS update (time, state, response); Linux unchanged
+- the Do ISPConfig-Update page, on FreeBSD only: the form that upstream
+  has commented out, for FreeBSD servers, and each server's last update;
+  Linux keeps the ispconfig_update.sh instructions
 
 FreeBSD-only parts (behind is_freebsd() or a server setting):
 - chroot environments instead of jailkit: jail.inc.php, the plugins
@@ -41,10 +44,18 @@ FreeBSD-only parts (behind is_freebsd() or a server setting):
   moves or deletes the website. "Jailkit chrooted applications" of the
   server config is the package list of the template; 600-jailkit_maintenance
   installs and removes packages in it when the list changes.
-- Do OS-Update (software_update_plugin): freebsd-update, or pkg for a
-  base system installed as packages (pkgbase) after a boot environment,
-  then pkg upgrade and the chroot template; a reboot a minute later when
-  the host changed. The update monitor also reports pending freebsd-update
+- Do OS-Update (software_update_plugin): first a boot environment
+  (ispconfig-os-update_<date>, the newest five kept) and a snapshot of the
+  chroot template, then freebsd-update, or pkg for a base system installed
+  as packages (pkgbase), a rebuild of packages that ispconfig-installer
+  builds locally, pkg upgrade and the chroot template; a reboot a minute
+  later when the host changed.
+- Do ISPConfig-Update (software_update_plugin, action ispc_update, which
+  upstream queues but never runs): starts "ispconfig-installer
+  panel-update" of the FreeBSD package sysutils/ispconfig-installer
+  detached; it makes a boot environment, upgrades the package (the new
+  ISPConfig release) and runs update.php, then writes the result into the
+  action. The update monitor also reports pending freebsd-update
   patches (fetch at most daily, updatesready hourly).
 - apps_vhost_plugin uses FreeBSD templates of the apps vhost (php-fpm pool
   apps for Apache, no Debian application locations, rspamd below
