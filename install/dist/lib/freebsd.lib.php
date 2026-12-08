@@ -758,6 +758,13 @@ class installer extends installer_base
 	}
 
 	/*
+	 * FreeBSD has no systemd: nothing to override for php-fpm (upstream prints
+	 * "Systemd not found, skipping systemd overrides.").
+	 */
+	public function configure_php_fpm_systemd_overrides() {
+	}
+
+	/*
 	 * The acme.sh package does not add the renewal cron job that the get.acme.sh
 	 * installer adds on Linux. ISPConfig issues the certificates with the acme.sh
 	 * in PATH and its default home /root/.acme.sh; renew them the same way.
