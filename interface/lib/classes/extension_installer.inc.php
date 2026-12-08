@@ -96,12 +96,27 @@ class extension_installer
 					return [];
 				}
 				$this->repo_cache = array_values(array_filter($catalog, function($ext) {
-					return is_array($ext) && isset($ext['name']) && is_string($ext['name']) && preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $ext['name']);
+					return is_array($ext) && isset($ext['name']) && is_string($ext['name']) && preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $ext['name'])
+						&& $this->osSupported($ext);
 				}));
 			}
 		}
 		
 		return $this->repo_cache;
+	}
+
+	/**
+	 * Whether a catalog entry is for the OS of this server. On Linux every entry is (unchanged).
+	 * The catalog's "all" means ISPConfig's Linux distributions: extensions bring Linux binaries
+	 * or the distribution's PHP paths, so FreeBSD offers only entries whose os names freebsd.
+	 * The same check is in the other extension_installer class (interface/server).
+	 * @param array $ext
+	 * @return bool
+	 */
+	private function osSupported($ext) {
+		if(PHP_OS_FAMILY !== 'BSD') return true;
+		$os = (isset($ext['os']) && is_string($ext['os'])) ? strtolower($ext['os']) : '';
+		return in_array('freebsd', preg_split('/[\s,;|]+/', $os), true);
 	}
 
 	public function getRepoExtension($name) {
