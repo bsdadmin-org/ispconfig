@@ -74,24 +74,50 @@ yesno() {
 	done
 }
 
-#* password <variable> <question>: hidden input twice; -y: random, written to the password file
+PWFILE=/root/ispconfig-installer.passwords
+
+#* pw_save <label> <password>: into $PWFILE (mode 600) as soon as it is chosen, so a run that
+#* stops later (e.g. after setting the database root password) doesn't lose it
+pw_save() {
+	(
+		umask 077
+		[ -f "$PWFILE" ] || printf '# passwords of ispconfig-installer (keep this file safe)\n' > "$PWFILE"
+		grep -v -F "$1: " "$PWFILE" > "$PWFILE.tmp"
+		printf '%s: %s\n' "$1" "$2" >> "$PWFILE.tmp"
+		mv "$PWFILE.tmp" "$PWFILE"
+		chown root:wheel "$PWFILE"
+		chmod 600 "$PWFILE"
+	)
+}
+
+#* password <variable> <label> new|existing: from the answer file, or asked. A new password is
+#* offered as a generated one (Enter accepts it, like ISPConfig's installer; -y takes it), or
+#* typed twice without echo. Every password ends up in $PWFILE.
 password() {
 	eval "_cur=\${$1}"
-	[ -n "$_cur" ] && return
-	if [ -n "$YES" ]; then
-		_p=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-20)
-		eval "$1=\$_p"; GENERATED="$GENERATED
-$2: $_p"; return
+	if [ -z "$_cur" ]; then
+		_gen=''
+		[ "$3" = new ] && _gen=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-16)
+		if [ -n "$YES" ]; then
+			[ -n "$_gen" ] || die "$2 is needed: set it in the answer file (-f)"
+			_cur=$_gen
+		else
+			while :; do
+				stty -echo </dev/tty
+				if [ -n "$_gen" ]; then printf '%s [%s]: ' "$2" "$_gen"; else printf '%s: ' "$2"; fi
+				read -r _p1 </dev/tty; printf '\n'
+				if [ -z "$_p1" ] && [ -n "$_gen" ]; then stty echo </dev/tty; _cur=$_gen; break; fi
+				printf '%s (again): ' "$2"; read -r _p2 </dev/tty; printf '\n'; stty echo </dev/tty
+				[ -z "$_p1" ] && { echo "  empty, try again"; continue; }
+				case "$_p1" in " "*|*" ") echo "  no spaces at the start or end, try again"; continue ;; esac
+				[ "$_p1" = "$_p2" ] && { _cur=$_p1; break; }
+				echo "  they don't match, try again"
+			done
+		fi
+		eval "$1=\$_cur"
 	fi
-	while :; do
-		stty -echo </dev/tty; printf '%s: ' "$2"; read -r _p1 </dev/tty; printf '\n'
-		printf '%s (again): ' "$2"; read -r _p2 </dev/tty; printf '\n'; stty echo </dev/tty
-		[ -z "$_p1" ] && { echo "  empty, try again"; continue; }
-		case "$_p1" in " "*|*" ") echo "  no spaces at the start or end, try again"; continue ;; esac
-		[ "$_p1" = "$_p2" ] && break
-		echo "  they don't match, try again"
-	done
-	eval "$1=\$_p1"
+	#* an existing password is saved by the caller once it is verified
+	[ "$3" = existing ] || pw_save "$2" "$_cur"
 }
 
 #* choose <variable> <question> <default> <option>...: numbered list, the answer is the option
@@ -447,7 +473,7 @@ database() {
 	done
 	if mysql -u root -e 'SELECT 1' >/dev/null 2>&1; then
 		#* fresh server (MySQL: empty root password; MariaDB: unix_socket)
-		password DB_ROOT_PW "Database root password (new)"
+		password DB_ROOT_PW "Database root password" new
 		if mysql -V | grep -q MariaDB; then
 			_sql="ALTER USER root@localhost IDENTIFIED VIA mysql_native_password USING PASSWORD('$(sqlq "$DB_ROOT_PW")') OR unix_socket;"
 		else
@@ -456,8 +482,10 @@ database() {
 		printf '%s\n' "$_sql" | mysql -u root || die "setting the database root password failed"
 		note "database root password set"
 	else
-		password DB_ROOT_PW "Database root password (existing)"
+		note "the database server has a root password already"
+		password DB_ROOT_PW "Database root password" existing
 		MYSQL_PWD=$DB_ROOT_PW mysql -u root -e 'SELECT 1' >/dev/null 2>&1 || die "the database root password is wrong"
+		pw_save "Database root password" "$DB_ROOT_PW"
 	fi
 }
 sqlq() { printf '%s' "$1" | sed "s/\\\\/\\\\\\\\/g; s/'/''/g"; }
@@ -517,8 +545,15 @@ EOF
 firewall_status() {
 	if head -1 /etc/pf.conf 2>/dev/null | grep -q 'written by the ISPConfig installer'; then
 		if [ "$(sysrc -n pf_enable 2>/dev/null)" = YES ] && pfctl -si 2>/dev/null | grep -q 'Status: Enabled'; then
-			echo "  Firewall: pf is on and lets in only SSH and the panel. Add a firewall record in"
-			echo "  System > Firewall to open the web, mail and DNS ports."
+			_tcp=$(mysql -N dbispconfig -e 'SELECT tcp_port FROM firewall WHERE active = "y" LIMIT 1' 2>/dev/null)
+			_udp=$(mysql -N dbispconfig -e 'SELECT udp_port FROM firewall WHERE active = "y" LIMIT 1' 2>/dev/null)
+			if [ -n "$_tcp" ]; then
+				echo "  Firewall: pf is on and lets in TCP $_tcp${_udp:+, UDP $_udp}"
+				echo "  (System > Firewall); everything else incoming is blocked."
+			else
+				echo "  Firewall: pf is on and lets in only SSH and the panel. Add a firewall record in"
+				echo "  System > Firewall to open the web, mail and DNS ports."
+			fi
 		else
 			echo "  Firewall: /etc/pf.conf was written, but pf did not start: see /var/log/ispconfig/install.log."
 		fi
@@ -538,22 +573,20 @@ cmd_install() {
 	choices
 	packages
 	summary
-	password ADMIN_PW "Panel password of the user admin"
+	password ADMIN_PW "Panel password of the user admin" new
 	[ "$BUILD" = y ] && { poudriere_setup; poudriere_build; }
 	install_packages
 	datasets
 	database
 	run_installer
 	confwrite
-	if [ -n "$GENERATED" ]; then
-		(umask 077; printf 'Generated by ispconfig-installer on %s:%s\n' "$(date '+%F %T')" "$GENERATED" > /root/ispconfig-installer.passwords)
-	fi
 	rm -rf "$TMPD"
 	cat <<EOF
 
 ISPConfig is installed.
 
-  Panel:  https://$HOST:8080/  user admin$( [ -n "$GENERATED" ] && echo ", passwords in /root/ispconfig-installer.passwords")
+  Panel:  https://$HOST:8080/  user admin
+  Passwords: $PWFILE (readable by root only)
 
 $(firewall_status)
 
@@ -672,7 +705,7 @@ usage() { sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 # ---------------------------------------------------------------- main
 
 #* the choices come from the questions or an answer file (-f), never from the environment (MAIL is the mail spool)
-PHP='' WEB='' DB='' MAIL='' DNS='' FETCHMAIL='' AWSTATS='' SASL='' BUILD='' DB_ROOT_PW='' ADMIN_PW='' YES='' NOSNAP='' QUIET='' GENERATED='' LABEL='' ACTION='' REPORTED='' SNAPNOTE=''
+PHP='' WEB='' DB='' MAIL='' DNS='' FETCHMAIL='' AWSTATS='' SASL='' BUILD='' DB_ROOT_PW='' ADMIN_PW='' YES='' NOSNAP='' QUIET='' LABEL='' ACTION='' REPORTED='' SNAPNOTE=''
 CMD=install
 case "$1" in install|update|panel-update|rebuild|snapshot|versions) CMD=$1; shift ;; -h|--help|help) usage ;; esac
 while [ $# -gt 0 ]; do

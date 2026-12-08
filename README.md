@@ -33,7 +33,7 @@ This repository ports ISPConfig 3.3.3p2 to FreeBSD 15. It provides:
 2. **Install the package.**
 
    ```sh
-   pkg add https://github.com/bsdadmin-org/ispconfig/releases/download/3.3.3p2-freebsd.2/ispconfig-installer-3.3.3.p2_2.pkg
+   pkg add https://github.com/bsdadmin-org/ispconfig/releases/download/3.3.3p2-freebsd.3/ispconfig-installer-3.3.3.p2_3.pkg
    ```
 
    This adds only the installer, not ISPConfig itself. When pkg finishes,
@@ -68,10 +68,17 @@ Press Enter to accept the suggestion shown in brackets.
 | Relay host with a login (Postfix with SASL) | yes or no | no |
 | DNS server: BIND, authoritative | yes or no | yes |
 | Website statistics: AWStats | yes or no | yes |
-| Database root password, panel password of `admin` | | |
+| Database root password, panel password of `admin` | a password you type (twice), or the generated one | a generated password |
 
 `ispconfig-installer versions` lists the PHP and database versions on offer
 without installing anything.
+
+**Passwords.** For the database root password and the panel password, the
+installer suggests a generated password, as ISPConfig's own installer does
+for the panel. Press Enter to use it, or type your own (asked twice, not
+shown). Every password, whether typed, generated or given in an answer file,
+is saved in `/root/ispconfig-installer.passwords`, readable by root only
+(mode 600). Keep a copy somewhere safe.
 
 **When the installer compiles.** FreeBSD's ready-made Postfix and Dovecot
 packages are built against MySQL 8.4, and their Postfix can't log in to a
@@ -106,11 +113,14 @@ updates use them again. The installer's log is
 ### The firewall
 
 If the server has no `/etc/pf.conf`, the installer writes one, enables pf
-and starts it. Incoming connections are then blocked, except SSH and the
-panel. To open the web, mail and DNS ports, add a firewall record in the
-panel under System > Firewall. Check its suggested port list before you
-save it: it comes from ISPConfig and also opens MySQL (3306) and FTP ports,
-which this server doesn't need. Keep 22 and 8080 in the list.
+and starts it, and adds the server's firewall record (System > Firewall).
+The record opens SSH (22), the panel (8080), and the ports of what you
+installed: the web server (80, 443 and 8081 for the apps such as the rspamd
+web interface), mail (25, 110, 143, 465, 587, 993, 995, 4190) and DNS (53,
+TCP and UDP). Every other incoming connection is blocked; MySQL stays
+local. Change the ports in the panel; keep 22 and 8080 in the list, or you
+lock yourself out of SSH and the panel. An update does the same on a
+server that has no `/etc/pf.conf` yet.
 
 If `/etc/pf.conf` exists, it is left unchanged and pf is not enabled. The
 installer prints the two anchor lines to add to it for the panel's
@@ -137,8 +147,7 @@ ispconfig-installer -y -f /root/answers
 ```
 
 The file can also set `DB_ROOT_PW` and `ADMIN_PW`, the database root and
-panel passwords. Without them the installer generates both and saves them
-in `/root/ispconfig-installer.passwords`.
+panel passwords. Without them the installer generates both.
 
 ## Updating
 
@@ -216,7 +225,7 @@ cd /usr/ports/sysutils/ispconfig-installer
 make install clean
 ```
 
-The port downloads the patched ISPConfig from the tag `3.3.3p2-freebsd.2`
+The port downloads the patched ISPConfig from the tag `3.3.3p2-freebsd.3`
 of this repository. It will be submitted to the FreeBSD ports tree.
 
 ## The patch series
@@ -232,7 +241,7 @@ FreeBSD-only file.
 | --- | --- | --- | --- |
 | `vendor/3.3.3p2` | | 1 | The ISPConfig 3.3.3p2 release, unchanged |
 | `3.3/upstream/1-portable` | `vendor/3.3.3p2` | 22 | Portable fixes |
-| `3.3/upstream/2-abstraction` | `3.3/upstream/1-portable` | 54 | OS abstraction and FreeBSD server code |
+| `3.3/upstream/2-abstraction` | `3.3/upstream/1-portable` | 55 | OS abstraction and FreeBSD server code |
 | `3.3/upstream/3-freebsd` | `3.3/upstream/2-abstraction` | 24 | FreeBSD installer files, templates and guide |
 
 Each stage reads best as a diff against the one before:
@@ -269,7 +278,7 @@ with the old behaviour as the default.
 the templates in `install/dist/tpl/freebsd/`, the FreeBSD uninstaller and
 the guide. The one change to an existing file is the FreeBSD dispatch in
 `uninstall.php`. The package is built from this branch, at the tag
-`3.3.3p2-freebsd.2`.
+`3.3.3p2-freebsd.3`.
 
 ### Design decisions worth questioning
 
