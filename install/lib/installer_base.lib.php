@@ -63,6 +63,21 @@ class installer_base extends stdClass {
 		return ($val == 0 ? true : false);
 	}
 
+	/**
+	 * nginx 1.25.1 and newer enable HTTP/2 with the "http2 on;" directive and warn
+	 * about the "http2" parameter of "listen" (deprecated). Older versions only
+	 * know the parameter. Same rule as the website vhosts (nginx_plugin).
+	 */
+	public function nginx_http2_directive() {
+		$out = array();
+		$ret = 0;
+		exec('nginx -v 2>&1', $out, $ret);
+		if($ret == 0 && preg_match('/nginx\/(\d+(\.\d+)+)/', implode(' ', $out), $m)) {
+			return version_compare($m[1], '1.25.1', '>=');
+		}
+		return false;
+	}
+
 	public function update_acme() {
 		$acme = explode("\n", (string)shell_exec('which acme.sh /usr/local/ispconfig/server/scripts/acme.sh /root/.acme.sh/acme.sh 2> /dev/null'));
 		$acme = reset($acme);
@@ -3346,10 +3361,12 @@ class installer_base extends stdClass {
 
 			// Enable SSL if a cert is in place.
 			if(is_file($conf['ispconfig_install_dir'].'/interface/ssl/ispserver.crt') && is_file($conf['ispconfig_install_dir'].'/interface/ssl/ispserver.key')) {
-				$content = str_replace('{ssl_on}', 'ssl http2', $content);
+				$content = str_replace('{ssl_on}', $this->nginx_http2_directive() ? 'ssl' : 'ssl http2', $content);
+				$content = str_replace('{http2_on}', $this->nginx_http2_directive() ? 'http2 on;' : '', $content);
 				$content = str_replace('{ssl_comment}', '', $content);
 			} else {
 				$content = str_replace('{ssl_on}', '', $content);
+				$content = str_replace('{http2_on}', '', $content);
 				$content = str_replace('{ssl_comment}', '#', $content);
 			}
 
@@ -4418,11 +4435,13 @@ class installer_base extends stdClass {
 			$content = str_replace('{vhost_port}', $conf['nginx']['vhost_port'], $content);
 
 			if(is_file($install_dir.'/interface/ssl/ispserver.crt') && is_file($install_dir.'/interface/ssl/ispserver.key')) {
-				$content = str_replace('{ssl_on}', 'ssl http2', $content);
+				$content = str_replace('{ssl_on}', $this->nginx_http2_directive() ? 'ssl' : 'ssl http2', $content);
+				$content = str_replace('{http2_on}', $this->nginx_http2_directive() ? 'http2 on;' : '', $content);
 				$content = str_replace('{ssl_comment}', '', $content);
 				$content = str_replace('{fastcgi_ssl}', 'on', $content);
 			} else {
 				$content = str_replace('{ssl_on}', '', $content);
+				$content = str_replace('{http2_on}', '', $content);
 				$content = str_replace('{ssl_comment}', '#', $content);
 				$content = str_replace('{fastcgi_ssl}', 'off', $content);
 			}
