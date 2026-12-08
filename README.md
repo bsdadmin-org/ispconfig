@@ -42,8 +42,8 @@ You need FreeBSD 15.x, amd64, with root on ZFS, on a fresh server.
    ```
 
    It asks what to install (see below), then installs the packages and
-   ISPConfig. This takes 10 to 30 minutes, longer if it has to build the
-   mail packages.
+   ISPConfig. With the defaults this took about 7 minutes on a test
+   server; when it has to build the mail packages, about half an hour.
 
 4. Log in to the panel at `https://server.example.com:8080` as `admin`, with
    the password you gave the script.
