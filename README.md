@@ -26,14 +26,26 @@ You need FreeBSD 15.x, amd64, with root on ZFS, on a fresh server.
    echo "<server address> server.example.com server" >> /etc/hosts
    ```
 
-2. Install the package `ispconfig-installer` and run it:
+2. Install the package `ispconfig-installer`:
 
    ```sh
    pkg add https://github.com/bsdadmin-org/ispconfig/releases/download/3.3.3p2-freebsd.1/ispconfig-installer-3.3.3.p2_1.pkg
+   ```
+
+   Installing the package does not install ISPConfig yet. It only adds the
+   installer, and pkg then shows a message telling you to run it.
+
+3. Follow that message: run the installer as root.
+
+   ```sh
    ispconfig-installer
    ```
 
-3. Log in to the panel at `https://server.example.com:8080` as `admin`, with
+   It asks what to install (see below), then installs the packages and
+   ISPConfig. This takes 10 to 30 minutes, longer if it has to build the
+   mail packages.
+
+4. Log in to the panel at `https://server.example.com:8080` as `admin`, with
    the password you gave the script.
 
 The package holds the patched ISPConfig and the `ispconfig-installer`
