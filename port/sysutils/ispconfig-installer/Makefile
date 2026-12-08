@@ -1,5 +1,6 @@
 PORTNAME=	ispconfig-installer
 DISTVERSION=	3.3.3p2
+DISTVERSIONSUFFIX=	-freebsd.3
 PORTREVISION=	3
 CATEGORIES=	sysutils www mail
 
@@ -16,14 +17,14 @@ ONLY_FOR_ARCHS_REASON=	the FreeBSD support of ISPConfig is tested on amd64 only
 USE_GITHUB=	yes
 GH_ACCOUNT=	bsdadmin-org
 GH_PROJECT=	ispconfig
-#* a release of the FreeBSD series: ISPConfig ${DISTVERSION} with the FreeBSD changes, revision ${PORTREVISION}
-GH_TAGNAME=	${DISTVERSION}-freebsd.${PORTREVISION}
 
 NO_ARCH=	yes
 NO_BUILD=	yes
 
 SUB_FILES=	ispconfig-installer pkg-message
 SUB_LIST=	VERSION=${PKGVERSION}
+
+PLIST_FILES=	sbin/ispconfig-installer
 
 do-install:
 	${INSTALL_SCRIPT} ${WRKDIR}/ispconfig-installer ${STAGEDIR}${PREFIX}/sbin
